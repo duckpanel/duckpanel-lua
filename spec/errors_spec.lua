@@ -1,0 +1,196 @@
+local dp = require("duckpanel")
+local json = require("duckpanel.json")
+describe("manual errors", function()
+    local o, now, warnings
+    before_each(function()
+        now, warnings = 0, {}
+        o = {
+            clock = {
+                now_ms = function()
+                    return now
+                end,
+            },
+            logger = function(s)
+                table.insert(warnings, s)
+            end,
+            flush_at = 500,
+        }
+    end)
+    local function last(c)
+        local q = c.state.queue
+        assert.equal("$error", q[#q].event)
+        return q[#q].props
+    end
+    it("journals handled reports and every queued event crumb", function()
+        local files = {}
+        o.storage = {
+            read = function(k)
+                return files[k]
+            end,
+            write = function(k, v)
+                files[k] = v
+                return true
+            end,
+            append = function(k, v)
+                files[k] = (files[k] or "") .. v
+                return true
+            end,
+            remove = function(k)
+                files[k] = nil
+            end,
+        }
+        o.environment, o.release, o.app_version = "development", "2+3", "2"
+        o.capture_errors = false
+        local c = dp.new("abc", o)
+        c:track("step", { index = 2 })
+        c:identify("id")
+        c:capture_error("failure", { code = 7 })
+        local p = last(dp.new("abc", o))
+        assert.same({ "failure", true, false, "development", "2+3", "2", 7 }, {
+            p["$error_message"],
+            p["$handled"],
+            p["$fatal"],
+            p["$environment"],
+            p["$release"],
+            p["$app_version"],
+            p["$context"].code,
+        })
+        assert.same({ index = 2 }, p["$trail"][1].data)
+        assert.equal("$identify", p["$trail"][2].message)
+        c:capture_error("again")
+        assert.equal("$error", last(c)["$trail"][3].message)
+    end)
+    it("clears both ways and isolates hooks", function()
+        local calls = 0
+        o.before_send = function()
+            calls = calls + 1
+            error("oops")
+        end
+        local c = dp.new("abc", o)
+        c:track("x")
+        c:opt_in()
+        assert.equal(0, #c.trail)
+        c:track("x")
+        c:opt_out()
+        assert.equal(0, #c.trail)
+        c:capture_error("ignored")
+        assert.equal(0, calls)
+        c:opt_in()
+        c:capture_error("bad")
+        assert.matches("^duckpanel: ", warnings[1])
+    end)
+    it("discards a pending report across a consent change in the hook", function()
+        local c
+        o.before_send = function(p)
+            c:opt_out()
+            c:opt_in()
+            return p
+        end
+        c = dp.new("abc", o)
+        c:capture_error("private")
+        assert.equal(0, c.count)
+        assert.equal(0, c.limiter.count)
+    end)
+    it("keeps newest crumbs and app frames within the serialized budget", function()
+        local c = dp.new("abc", o)
+        for i = 1, 101 do
+            c:track("step", { i = i, text = string.rep("a", 1800) })
+        end
+        c:capture_error("big")
+        local p = last(c)
+        local trail = p["$trail"]
+        assert.is_true(#json.encode(p) <= 65536)
+        assert.is_true(#trail < 100)
+        assert.equal(101, trail[#trail].data.i)
+        assert.is_true(p["$frames"][1].in_app)
+    end)
+    it("limits after edits and discards in a sliding window", function()
+        local i = 0
+        o.before_send = function(p)
+            i = i + 1
+            if i > 2 then
+                p["$error_message"] = "same"
+                return p
+            end
+        end
+        local c = dp.new("abc", o)
+        local function capture()
+            c:capture_error(i)
+        end
+        for _ = 1, 3 do
+            capture()
+        end
+        now = 100
+        for _ = 1, 6 do
+            capture()
+        end
+        assert.equal(5, c.count)
+        now = 60000
+        capture()
+        capture()
+        assert.equal(6, c.count)
+        assert.equal(2, last(c)["$repeats"])
+        assert.is_nil(last(c)["$app_version"])
+    end)
+    it("admits a new key at capacity and evicts the least recently seen", function()
+        local c = dp.new("abc", o)
+        for i = 1, 1001 do
+            c:capture_error("message" .. i, { traceback = "game.lua:1: in main chunk" })
+        end
+        assert.equal(1001, c.count)
+        local n = 0
+        for k in pairs(c.limiter.keys) do
+            assert.is_nil(k:find('"message1"', 1, true))
+            n = n + 1
+        end
+        assert.equal(1000, n)
+    end)
+    it("bounds UTF-8 fields, context, frames and merged bytes", function()
+        local c = dp.new("abc", o)
+        local big = string.rep("界", 3000)
+        local props = {}
+        for i = 1, 9 do
+            props["large" .. i] = string.rep("x", 8000)
+        end
+        c:register(props)
+        c:capture_error(big, {
+            traceback = "duckpanel/init.lua:1: in main chunk\n" .. big .. ":2: in function 'play'\n" .. string.rep(
+                "game.lua:3: in main chunk\n",
+                105
+            ),
+        })
+        local p = last(c)
+        assert.is_nil(p.large1)
+        assert.equal(8190, #p["$error_message"])
+        assert.equal(100, #p["$frames"])
+        assert.equal(1023, #p["$frames"][1].file)
+        assert.equal("play", p["$frames"][1]["function"])
+        c:capture_error("big", { data = string.rep("x", 70000) })
+        assert.is_true(#json.encode(last(c)) <= 65536)
+        assert.is_nil(last(c)["$context"])
+    end)
+    it("keeps distinct app sites and rethrows wrapped values", function()
+        local c = dp.init("abc", o)
+        c:capture_error("a")
+        dp.capture_error("a")
+        local a, b = c.state.queue[1].props["$frames"][1], last(c)["$frames"][1]
+        assert.matches("errors_spec.lua", a.file)
+        assert.equal(a.file, b.file)
+        assert.are_not.equal(a.line, b.line)
+        local token = {}
+        local f = dp.wrap(function(x)
+            if x then
+                error(x)
+            end
+            return 1, nil, 3
+        end)
+        assert.same({ 1, nil, 3 }, { f() })
+        local ok, err = pcall(f, token)
+        assert.is_false(ok)
+        assert.equal(token, err)
+        local p = last(c)
+        assert.is_false(p["$handled"])
+        assert.is_false(p["$fatal"])
+        assert.matches("errors_spec.lua", p["$frames"][1].file)
+    end)
+end)

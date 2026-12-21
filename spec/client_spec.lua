@@ -1,0 +1,468 @@
+local dp = require("duckpanel")
+local decode = require("duckpanel.json").decode
+local state = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.json"
+local journal = state .. ".journal"
+describe("delivery", function()
+    local now, requests, files, writes, appends, warnings, o
+    local function new()
+        return dp.new("abc", o)
+    end
+    before_each(function()
+        now, requests, files, writes, appends, warnings = 0, {}, {}, 0, 0, {}
+        o = {
+            endpoint = "http://localhost/api/",
+            clock = {
+                now_ms = function()
+                    return now
+                end,
+            },
+            random = {
+                bytes = function(n)
+                    return string.rep("\128", n)
+                end,
+            },
+            logger = function(s)
+                table.insert(warnings, s)
+            end,
+            transport = {
+                send = function(url, headers, body, done)
+                    table.insert(requests, { url = url, headers = headers, body = body, done = done })
+                end,
+            },
+            storage = {
+                read = function(k)
+                    return files[k]
+                end,
+                write = function(k, v)
+                    writes = writes + 1
+                    files[k] = v
+                    return true
+                end,
+                append = function(k, v)
+                    appends = appends + 1
+                    files[k] = (files[k] or "") .. v
+                    return true
+                end,
+                remove = function(k)
+                    files[k] = nil
+                end,
+            },
+        }
+    end)
+    it("resolves contract endpoints without sending", function()
+        local resolve = dp.resolve_endpoint
+        local hosted = "https://ingest.duckpanel.io"
+        assert.equals(hosted, dp.DEFAULT_ENDPOINT)
+        assert.equals(hosted, resolve())
+        for _, value in ipairs({ require("duckpanel.json").null, "", "   ", "\t\n" }) do
+            assert.equals(hosted, resolve(value))
+        end
+        local base = "https://ingest.acme.dev"
+        assert.equals(base, resolve(base))
+        assert.equals(base, resolve(base .. "///"))
+        assert.equals("http://localhost:8090/duckpanel", resolve("http://localhost:8090/duckpanel/"))
+        assert.equals("http://[::1]:80", resolve("http://[::1]:80/"))
+        o.endpoint = nil
+        assert.equals(hosted .. "/v1/batch?key=abc", new().url)
+    end)
+    it("refuses invalid endpoints and accepts a later corrected init", function()
+        local sdk = assert(loadfile("duckpanel/init.lua"))()
+        for _, value in ipairs({
+            "ftp://x.example",
+            "x.example",
+            "https://x.example/?a=1",
+            "https://x.example/#f",
+            42,
+            false,
+            {},
+            "http:///path",
+            "http://bad host",
+            "https://:80",
+            "http://x:bad",
+            "http://[bad]",
+            "http://[1::2::3]",
+            "http://[:::]",
+            "http://[::ffff:256.1.2.3]",
+        }) do
+            o.endpoint = value
+            warnings = {}
+            local refused = sdk.init("abc", o)
+            assert.equals(
+                "duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment",
+                warnings[1]
+            )
+            assert.is_nil(dp.resolve_endpoint(value, o.logger))
+            assert.equals(warnings[1], warnings[2])
+            refused:track("ignored")
+            refused:flush()
+            assert.equals(0, #requests)
+            assert.equals(0, writes)
+        end
+        sdk.track("ignored")
+        sdk.flush()
+        assert.equals(0, #requests)
+        o.endpoint = "http://localhost:8090/duckpanel/"
+        sdk.init("abc", o)
+        sdk.track("accepted")
+        sdk.flush()
+        assert.equals("http://localhost:8090/duckpanel/v1/batch?key=abc", requests[1].url)
+        assert.equals(1, #decode(requests[1].body).events)
+    end)
+    it("defaults to 50 events or ten seconds and drains one request at a time", function()
+        local c = new()
+        for _ = 1, 49 do
+            c:track("e")
+        end
+        assert.equals(0, #requests)
+        c:track("e")
+        assert.equals(1, #requests)
+        c:track("next")
+        now = 9999
+        requests[1].done(201)
+        c:update()
+        assert.equals(1, #requests)
+        now = 10000
+        c:update()
+        assert.equals("next", decode(requests[2].body).events[1].event)
+    end)
+    it("keeps the journal when snapshot replacement fails", function()
+        local c = new()
+        c:track("first")
+        local write = o.storage.write
+        o.storage.write = function()
+            return false
+        end
+        now = 100
+        c:update()
+        assert.is_string(files[journal])
+        o.storage.write = write
+        new():flush()
+        assert.equals("first", decode(requests[1].body).events[1].event)
+    end)
+    it("journals every track and snapshots only on builds and deadline", function()
+        o.flush_at = 500
+        local c = new()
+        for i = 1, 2000 do
+            local before = writes
+            c:track("play")
+            if i % 500 ~= 0 then
+                assert.equals(before, writes)
+            end
+        end
+        assert.equals(2000, appends)
+        assert.is_true(writes >= 4 and writes <= 8)
+        assert.equals(1, #requests)
+        assert.equals(500, #decode(requests[1].body).events)
+        c:track("extra")
+        local before = writes
+        now = 99
+        c:update()
+        assert.equals(before, writes)
+        now = 100
+        c:update()
+        assert.equals(before + 1, writes)
+    end)
+    it("recovers a track after SIGKILL", function()
+        local pipe = assert(io.popen("mktemp -d ./kill.XXXXXXXX"))
+        local dir = assert(pipe:read("*l"))
+        pipe:close()
+        -- exec preserves the shell PID so the kill targets LuaJIT itself.
+        local ok = os.execute([[export victim=$$; exec luajit -e '
+local dp=require("duckpanel")
+dp.new("abc",{clock={now_ms=function()return 1 end},storage=dp.io_storage("]] .. dir .. [[")}):track("saved")
+os.execute("kill -9 "..os.getenv("victim"))
+']])
+        o.storage = dp.io_storage(dir)
+        local c = new()
+        c:flush()
+        os.remove(dir .. "/" .. state)
+        os.remove(dir .. "/" .. journal)
+        os.remove(dir)
+        assert.is_false(ok == true or ok == 0)
+        assert.equals("saved", decode(requests[1].body).events[1].event)
+    end)
+    it("restores a track after a torn tail and failed snapshot exactly once", function()
+        new():track("before")
+        files[journal] = files[journal] .. "{"
+        local write = o.storage.write
+        o.storage.write = function(k, v)
+            return k ~= state and write(k, v)
+        end
+        new():track("after")
+        o.storage.write = write
+        new():flush()
+        local events = decode(requests[1].body).events
+        assert.equals(2, #events)
+        assert.equals("before", events[1].event)
+        assert.equals("after", events[2].event)
+    end)
+    it("cuts the torn tail before snapshot cleanup", function()
+        new():track("before")
+        local prefix = files[journal]
+        files[journal] = prefix .. "{"
+        local remove, remaining = o.storage.remove
+        o.storage.remove = function(k)
+            remaining = files[k]
+            return remove(k)
+        end
+        new()
+        assert.equals(prefix, remaining)
+        assert.is_nil(files[journal])
+    end)
+    it("warns once and stays in memory when cutting the torn tail fails", function()
+        files[journal] = "{"
+        local write = o.storage.write
+        o.storage.write = function(k, v)
+            return k ~= journal and write(k, v)
+        end
+        local c = new()
+        c:track("after")
+        assert.equals(1, #warnings)
+        assert.equals(0, appends)
+        assert.equals("{", files[journal])
+        c:flush()
+        assert.equals("after", decode(requests[1].body).events[1].event)
+    end)
+    it("warns once and replays valid journal lines once", function()
+        local c = new()
+        c:track("one")
+        local line = assert(files[journal])
+        now = 100
+        c:update()
+        assert.is_string(files[state])
+        c:track("two")
+        files[journal] = line .. "bad\n" .. files[journal] .. "{"
+        new():flush()
+        assert.equals(2, #decode(requests[1].body).events)
+        assert.equals(1, #warnings)
+        files[state] = "{"
+        new():flush()
+        assert.equals(2, #warnings)
+    end)
+    it("clamps with warnings and flushes on time", function()
+        o.flush_at = 501
+        o.flush_interval_ms = 10
+        o.max_queued_events = 1
+        local c = new()
+        assert.equals(3, #warnings)
+        for i = 1, 102 do
+            c:track(tostring(i))
+        end
+        now = 999
+        c:update()
+        assert.equals(0, #requests)
+        now = 1000
+        c:update()
+        local r = requests[1]
+        assert.equals("http://localhost/api/v1/batch?key=abc", r.url)
+        local b = decode(r.body)
+        assert.equals(36, #b.batch_id)
+        assert.equals("lua", b.sdk.name)
+        assert.equals(2, b.sdk.dropped)
+        assert.equals("3", b.events[1].event)
+        assert.equals(0, b.events[1].time)
+        assert.equals(100, #b.events)
+    end)
+    it("evicts whole batches first and reports drops once", function()
+        o.flush_at = 60
+        o.max_queued_events = 100
+        local c = new()
+        for _ = 1, 121 do
+            c:track("e")
+        end
+        c:close()
+        assert.equals(1, #requests)
+        requests[1].done(500)
+        c:update()
+        assert.equals(60, decode(requests[2].body).sdk.dropped)
+        requests[2].done(204)
+        c:update()
+        assert.is_nil(decode(requests[3].body).sdk.dropped)
+    end)
+    it("times out, ignores stale callbacks and retries frozen bytes", function()
+        local c = new()
+        local done = false
+        c:track("e")
+        c:flush(function()
+            done = true
+        end)
+        now = 29999
+        c:update()
+        assert.is_false(done)
+        now = 30000
+        c:update()
+        assert.is_true(done)
+        local r = requests[1]
+        for i, status in ipairs({ 429, 503, false, 400 }) do
+            local delay = 1000 * 2 ^ (i - 1)
+            now = now + delay * 0.79
+            c:update()
+            assert.equals(i, #requests)
+            now = now + delay * 0.42
+            c:update()
+            r.done(200)
+            assert.equals(r.body, requests[i + 1].body)
+            requests[i + 1].done(status or nil)
+        end
+        now = 999999
+        c:update()
+        assert.equals(5, #requests)
+    end)
+    it("survives a throwing send and makes saved batches due on restart", function()
+        local send = o.transport.send
+        local body
+        o.transport.send = function(_, _, v)
+            body = v
+            error("offline")
+        end
+        local c = new()
+        c:track("e")
+        c:close()
+        o.transport.send = send
+        new():update()
+        assert.equals(body, requests[1].body)
+        requests[1].done(200)
+        new():update()
+        assert.equals(1, #requests)
+    end)
+    it("links identities across launches and resets without losing work", function()
+        o.random = nil
+        o.ttl = { days = 4 }
+        local c = new()
+        local anon = decode(files[state]).distinct_id
+        c:register({ level = 1 })
+        assert.equals(1, decode(files[state]).super.level)
+        c:identify("")
+        assert.matches("^duckpanel: ", warnings[1])
+        c:identify("one")
+        assert.equals("$identify", c.trail[1].message)
+        assert.equals("one", decode(files[state]).distinct_id)
+        c = new()
+        c:identify("one")
+        c:identify("two")
+        local q = c.state.queue
+        assert.equals(2, #q)
+        assert.equals(anon, q[2].props["$anon_distinct_id"])
+        assert.equals(1, q[2].props.level)
+        assert.equals(4, q[1].ttl_days)
+        assert.are_not.equal(q[1].props["$session_id"], q[2].props["$session_id"])
+        c:reset()
+        assert.equals(0, #c.trail)
+        c:track("next", nil, { ttl = { days = 2 } })
+        assert.equals(2, q[3].ttl_days)
+        assert.is_nil(q[3].props.level)
+        assert.are_not.equal(anon, q[3].distinct_id)
+        assert.are_not.equal(q[3].props["$session_id"], q[2].props["$session_id"])
+    end)
+    it("rotates after strictly more than thirty idle minutes and nests user updates", function()
+        o.random = nil
+        local c = new()
+        c:set_user_properties({ a = 1 })
+        now = 1800000
+        c:set_once({ b = 2 })
+        now = 3600001
+        c:increment("x")
+        c:increment("x", 3)
+        local q = c.state.queue
+        for i, k in ipairs({ "$set", "$set_once", "$add", "$add" }) do
+            assert.equals(k, q[i].event)
+        end
+        assert.equals(1, q[1].props["$set"].a)
+        assert.equals(2, q[2].props["$set_once"].b)
+        assert.equals(1, q[3].props["$add"].x)
+        assert.equals(3, q[4].props["$add"].x)
+        assert.equals(q[1].props["$session_id"], q[2].props["$session_id"])
+        assert.are_not.equal(q[2].props["$session_id"], q[3].props["$session_id"])
+    end)
+    it("merges before validating and only reports known app versions", function()
+        o.platform = "android"
+        o.os = "android"
+        o.os_version = "15"
+        o.locale = "en_US.UTF-8"
+        local c = new()
+        c:register({ ["$platform"] = "bad", level = 1 })
+        c:track("go", { level = 2 })
+        local p = c.state.queue[1].props
+        assert.equals("android", p["$platform"])
+        assert.equals("android", p["$os"])
+        assert.equals("15", p["$os_version"])
+        assert.equals("en-US", p["$locale"])
+        assert.equals(2, p.level)
+        assert.is_nil(p["$app_version"])
+        local props = {}
+        for i = 1, 255 do
+            props[tostring(i)] = i
+        end
+        c:track("bad", props)
+        assert.equals(1, c.count)
+        assert.equals(1, #c.trail)
+        o.app_version = "7"
+        c = new()
+        c:track("again")
+        assert.equals("7", c.state.queue[2].props["$app_version"])
+    end)
+    it("honours defaults until explicit consent and wipes work even across rapid changes", function()
+        o.random = nil
+        local c = new()
+        c:track("old")
+        o.opt_out_by_default = true
+        c = new()
+        assert.is_true(c:has_opted_out())
+        c:flush()
+        assert.equals(0, #requests)
+        c:opt_in()
+        c = new()
+        assert.is_false(c:has_opted_out())
+        c:track("sent")
+        c:flush()
+        c:track("queued")
+        c:opt_out()
+        assert.equals(0, #c.trail)
+        o.opt_out_by_default = false
+        local other = new()
+        assert.is_true(other:has_opted_out())
+        assert.equals(0, other.count)
+        local id = c.state.distinct_id
+        c:identify("")
+        c:register({ ignored = true })
+        c:track("ignored")
+        c:increment("x")
+        assert.equals(0, #warnings)
+        assert.equals(0, c.count)
+        c:reset()
+        assert.are_not.equal(id, c.state.distinct_id)
+        id = c.state.distinct_id
+        c:opt_in()
+        requests[1].done(500)
+        now = 60000
+        c:update()
+        assert.equals(1, #requests)
+        c:track("fresh")
+        assert.equals(id, c.state.queue[1].distinct_id)
+        assert.is_nil(c.state.queue[1].props.ignored)
+        c:opt_in()
+        assert.equals(0, #c.trail)
+    end)
+    it("keeps the first module initialization and safely ignores earlier calls", function()
+        local sdk = assert(loadfile("duckpanel/init.lua"))()
+        sdk.track("early")
+        local first = sdk.init("abc", o)
+        assert.equals(first, sdk.init("other", {}))
+        assert.matches("^duckpanel: ", warnings[1])
+        sdk.track("test")
+        assert.equals(1, first.count)
+    end)
+    it("recomputes calendar lifetimes and preserves shorter queued lifetimes on restart", function()
+        o.ttl = { months = 1 }
+        local c = new()
+        c:track("$internal", nil, { ttl = { days = 1 } })
+        c:track("short", nil, { ttl = { days = 2 } })
+        now = 31 * 86400000
+        c:track("feb", nil, { ttl = { days = 40 } })
+        o.ttl = nil
+        local q = new().state.queue
+        assert.equals(31, q[1].ttl_days)
+        assert.equals(2, q[2].ttl_days)
+        assert.equals(28, q[3].ttl_days)
+    end)
+end)

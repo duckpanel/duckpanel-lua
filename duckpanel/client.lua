@@ -1,0 +1,376 @@
+local errors = require("duckpanel.errors")
+local storage = require("duckpanel.storage")
+local queue = require("duckpanel.queue")
+local json = require("duckpanel.json")
+local wire = require("duckpanel.wire")
+local validate = require("duckpanel.validate")
+local ttl = require("duckpanel.ttl")
+local auto = require("duckpanel.auto")
+local M = { DEFAULT_ENDPOINT = wire.DEFAULT_ENDPOINT, resolve_endpoint = wire.resolve_endpoint }
+local methods = {}
+local seeded = false
+local function random_source(host, now)
+    if host then
+        return host.bytes
+    end
+    if not seeded then
+        local address = tonumber(tostring({}):match("0x(%x+)") or "0", 16)
+        math.randomseed((now + address) % 2147483647)
+        seeded = true
+    end
+    return function(n)
+        local bytes = {}
+        for i = 1, n do
+            bytes[i] = string.char(math.random(0, 255))
+        end
+        return table.concat(bytes)
+    end
+end
+local function uuid(bytes)
+    local b = { bytes(16):byte(1, 16) }
+    b[7] = 64 + b[7] % 16
+    b[9] = 128 + b[9] % 64
+    for i = 1, 16 do
+        local dash = i == 5 or i == 7 or i == 9 or i == 11
+        b[i] = (dash and "-" or "") .. ("%02x"):format(b[i])
+    end
+    return table.concat(b)
+end
+
+local function finish(c, request, status)
+    if c.flight ~= request then
+        return
+    end
+    c.flight = nil
+    local b = request.batch
+    for i, entry in ipairs(c.state.outbox) do
+        if entry == b then
+            if type(status) ~= "number" or status == 429 or (status >= 500 and status < 600) then
+                local delay = math.min(300000, 1000 * 2 ^ b.attempts)
+                b.due = c.now() + delay * (0.8 + 0.4 * c.bytes(1):byte() / 255)
+                b.attempts = b.attempts + 1
+            else
+                table.remove(c.state.outbox, i)
+                c.count = c.count - b.count
+            end
+            storage.save(c)
+            break
+        end
+    end
+end
+
+local function due(c, now)
+    if c.out then
+        return
+    end
+    for _, b in ipairs(c.state.outbox) do
+        if b.due <= now then
+            return b
+        end
+    end
+end
+
+local function pump(c)
+    if c.flight then
+        return
+    end
+    local now = c.now()
+    local b = due(c, now)
+    if b then
+        local request = { batch = b, deadline = now + c.timeout }
+        c.flight = request
+        local function done(status)
+            local ok = pcall(finish, c, request, status)
+            if not ok then
+                c.warn("delivery callback failed")
+            end
+        end
+        local ok = pcall(c.send, c.url, { ["Content-Type"] = "application/json" }, b.body, done)
+        if not ok then
+            c.warn("transport failed")
+            done(nil)
+        end
+    end
+    if not c.flight and not due(c, now) then
+        local callbacks = c.callbacks
+        c.callbacks = {}
+        for _, fn in ipairs(callbacks) do
+            if not pcall(fn) then
+                c.warn("flush callback failed")
+            end
+        end
+    end
+end
+
+local function build(c, all)
+    while queue.size(c) >= (all and 1 or c.flush_at) do
+        queue.build(c)
+        storage.save(c)
+        c.last_build = c.now()
+    end
+end
+local function enqueue(c, name, caller, opts, report)
+    local now = c.now()
+    local session = c.session
+    if now - c.last_event > 1800000 then
+        session = c.uuid()
+    end
+    local props
+    if report then
+        props = errors.props(c, report, session, now)
+        if not props then
+            return
+        end
+    else
+        props = wire.merge(c.state.super, c.auto, session, caller)
+        local reason = validate.event(name, props)
+        if reason then
+            c.warn(reason)
+            return
+        end
+    end
+    local days = ttl.for_event(c.ttl, name, opts and opts.ttl, now, c.warn)
+    if c.out then
+        return
+    end
+    local event = wire.event(name, now, c.state.distinct_id, json.decode(json.encode(props)), days)
+    local crumb = { t = now, kind = "event", message = name, data = caller }
+    local encoded = json.encode(crumb)
+    if #encoded > 2048 then
+        crumb.data = nil
+    else
+        crumb = json.decode(encoded)
+    end
+    c.session, c.last_event = session, now
+    table.insert(c.trail, crumb)
+    if #c.trail > 100 then
+        table.remove(c.trail, 1)
+    end
+    queue.push(c, event)
+    storage.append(c, event)
+    if queue.size(c) >= c.flush_at then
+        build(c, false)
+        pump(c)
+    end
+end
+function methods.track(c, name, props, opts)
+    if c.out then
+        return
+    end
+    if props == nil then
+        props = json.object()
+    elseif not json.is_object(props) then
+        c.warn("properties must be an object")
+        return
+    end
+    enqueue(c, name, props, opts)
+end
+function methods.capture_error(c, err, context, trace)
+    if c.out or c.capturing then
+        return
+    end
+    c.capturing = true
+    local ok, p = pcall(errors.report, c, err, context, trace)
+    c.capturing = false
+    if not ok then
+        c.warn("invalid error report or before_send failure")
+    elseif p and not c.out then
+        enqueue(c, "$error", nil, nil, p)
+    end
+end
+function methods.flush(c, done)
+    if done then
+        table.insert(c.callbacks, done)
+    end
+    build(c, true)
+    pump(c)
+end
+function methods.close(c)
+    methods.flush(c)
+    if c.save_at then
+        storage.save(c)
+    end
+end
+function methods.update(c)
+    local now = c.now()
+    if c.flight and now >= c.flight.deadline then
+        finish(c, c.flight, nil)
+    end
+    build(c, now - c.last_build >= c.interval)
+    if c.save_at and now >= c.save_at then
+        storage.save(c)
+    end
+    pump(c)
+end
+function methods.has_opted_out(c)
+    return c.out == true
+end
+function methods.get_distinct_id(c)
+    return c.state.distinct_id
+end
+function methods.identify(c, id)
+    if c.out then
+        return
+    end
+    if type(id) ~= "string" or id == "" or not json.length(id) then
+        c.warn("identify needs a user id")
+        return
+    end
+    local s = c.state
+    if id == s.distinct_id then
+        return
+    end
+    s.distinct_id = id
+    storage.save(c)
+    methods.track(c, "$identify", { ["$anon_distinct_id"] = s.anon })
+end
+local function user_update(c, name, props)
+    if c.out then
+        return
+    end
+    if not json.is_object(props) then
+        c.warn("properties must be an object")
+        return
+    end
+    methods.track(c, name, { [name] = props })
+end
+function methods.set_user_properties(c, props)
+    user_update(c, "$set", props)
+end
+function methods.set_once(c, props)
+    user_update(c, "$set_once", props)
+end
+function methods.increment(c, name, by)
+    if c.out then
+        return
+    end
+    if by == nil then
+        by = 1
+    end
+    if type(name) ~= "string" or type(by) ~= "number" then
+        c.warn("invalid increment")
+        return
+    end
+    user_update(c, "$add", { [name] = by })
+end
+function methods.register(c, props)
+    if c.out then
+        return
+    end
+    local merged = wire.merge(c.state.super, nil, nil, props)
+    local reason = validate.event("register", merged)
+    if reason then
+        c.warn(reason)
+        return
+    end
+    c.state.super = json.decode(json.encode(merged))
+    storage.save(c)
+end
+function methods.reset(c)
+    local id, session, now = c.uuid(), c.uuid(), c.now()
+    local s = c.state
+    s.distinct_id, s.anon, s.super = id, id, json.object()
+    c.session, c.last_event, c.trail = session, now, json.array()
+    storage.save(c)
+end
+local function wipe(c)
+    local s = c.state
+    s.queue, s.outbox, s.dropped = json.array(), json.array(), 0
+    queue.restore(c, s)
+end
+function methods.opt_out(c)
+    c.out, c.state.opted_out, c.trail = true, true, json.array()
+    wipe(c)
+    storage.save(c)
+end
+function methods.opt_in(c)
+    c.out, c.state.opted_out, c.trail = false, false, json.array()
+    storage.save(c)
+end
+
+M.api = {}
+for name, fn in pairs(methods) do
+    M.api[name] = function(c, ...)
+        if c.invalid_endpoint then
+            return
+        end
+        local ok, value = pcall(fn, c, ...)
+        if ok then
+            return value
+        end
+        c.warn(name .. " failed")
+    end
+end
+
+local function configure(c, key, o, endpoint)
+    c.url = wire.url(endpoint, key)
+    local function setting(name, default, low, high)
+        local n = o[name]
+        if n == nil then
+            return default
+        end
+        if type(n) ~= "number" or n ~= n then
+            c.warn("invalid " .. name)
+            return default
+        end
+        local result = math.max(low, math.min(high, math.floor(n)))
+        if result ~= n then
+            c.warn("clamped " .. name)
+        end
+        return result
+    end
+    c.flush_at = setting("flush_at", 50, 1, 500)
+    c.interval = setting("flush_interval_ms", 10000, 1000, 600000)
+    c.max_queued_events = setting("max_queued_events", 10000, 100, 100000)
+    c.timeout = o._request_timeout_ms or 30000
+    c.sdk_name = o._sdk_name
+    c.now = function()
+        return math.floor(o.clock.now_ms())
+    end
+    c.last_build = c.now()
+    c.bytes = random_source(o.random, c.last_build)
+    c.send = o.transport and o.transport.send
+    c.storage = o.storage
+    c.uuid = function()
+        return uuid(c.bytes)
+    end
+    c.ttl = ttl.valid(o.ttl, c.last_build, c.warn)
+    storage.load(c, key)
+    local s = c.state
+    local fresh = not s.distinct_id
+    c.out = s.opted_out
+    if c.out == nil then
+        c.out = o.opt_out_by_default == true
+    end
+    if c.out then
+        wipe(c)
+    end
+    s.distinct_id = s.distinct_id or (s.queue[1] and s.queue[1].distinct_id) or c.uuid()
+    s.anon = s.anon or s.distinct_id
+    s.super = s.super or json.object()
+    if fresh or c.out then
+        storage.save(c)
+    end
+    c.session, c.last_event, c.trail = c.uuid(), c.last_build, json.array()
+    c.auto = auto(o)
+    c.error_options = o
+    c.limiter = { keys = {}, count = 0, sequence = 0 }
+end
+function M.new(key, options)
+    local o = type(options) == "table" and options or {}
+    local c = setmetatable({ callbacks = {} }, { __index = M.api })
+    c.warn = function(message)
+        local line = message:match("^duckpanel: ") and message or "duckpanel: " .. message
+        pcall(o.logger or print, line)
+    end
+    local endpoint = wire.resolve_endpoint(o.endpoint, c.warn)
+    if not endpoint then
+        c.invalid_endpoint = true
+        return c
+    end
+    if not pcall(configure, c, key, o, endpoint) then
+        c.warn("initialization failed")
+    end
+    return c
+end
+return M

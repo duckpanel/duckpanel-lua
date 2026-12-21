@@ -1,0 +1,115 @@
+if http == nil then
+    http = require("local_http")
+end
+
+local sdk = require("duckpanel_defold")
+
+function init(self)
+    local ok, err = pcall(function()
+        local mode = sys.get_config_string("duckpanel_test.mode")
+        local listener
+        if mode == "hooks" or mode == "no_signal" then
+            crash = {
+                load_previous = function()
+                    return 7
+                end,
+                get_signum = function(h)
+                    assert(h == 7)
+                    return 11
+                end,
+                get_backtrace = function()
+                    return { "0x123" }
+                end,
+                get_extra_data = function()
+                    return "duckpanel_defold/init.lua:1: internal\nplay.script:42: update"
+                end,
+                release = function(h)
+                    self.released = h
+                end,
+            }
+            if mode == "no_signal" then
+                crash.get_signum = nil
+            end
+            window.set_listener = function(fn)
+                listener = fn
+            end
+        end
+        local client = sdk.init(sys.get_config_string("duckpanel_test.key"), {
+            capture_errors = mode == "hooks",
+            window_listener = function(instance, event, data)
+                assert(instance == self and data.marker)
+                self.event = event
+            end,
+            previous_error_handler = function(source, message, trace)
+                assert(source == "lua")
+                assert(message:find("script failure") and trace:find("main.script"))
+                self.chained = self.chained + 1
+            end,
+            endpoint = sys.get_config_string("duckpanel_test.endpoint"),
+            app_version = mode == "save" and "override" or nil,
+        })
+        assert(client.file == sys.get_config_string("duckpanel_test.filename"))
+        local send = client.send
+        client.send = function(url, headers, body, done)
+            local file = assert(io.open("original.json", "wb"))
+            assert(file:write(body))
+            assert(file:close())
+            send(url, headers, body, done)
+        end
+        if mode == "no_signal" then
+            assert(self.released == 7)
+            sdk.final()
+            self.finished = true
+            return
+        end
+        if mode == "save" then
+            sdk.track("saved")
+            os.exit(0)
+        end
+        if mode == "hooks" then
+            assert(self.released == 7)
+            for _, event in ipairs({ window.WINDOW_EVENT_FOCUS_LOST, window.WINDOW_EVENT_ICONFIED }) do
+                sdk.track("background")
+                listener(self, event, { marker = true })
+                assert(self.event == event)
+            end
+            client:reset()
+            client:identify("player")
+            self.client = client
+            self.chained = 0
+            return
+        end
+        sdk.track("hello")
+        if mode == "blank" then
+            require("crc_vectors")()
+        end
+        sdk.flush(function()
+            self.finished = true
+        end)
+    end)
+    if not ok then
+        print("FAIL hello: " .. tostring(err))
+        sys.exit(1)
+    end
+end
+
+function update(self, dt)
+    if self.chained then
+        self.step = (self.step or 0) + 1
+        if self.step == 1 then
+            error("script failure")
+        elseif self.step == 2 then
+            error("script failure")
+        end
+        self.client.last_build = self.client.now() - self.client.interval
+        sdk.update()
+        sdk.track("quit")
+        sdk.final()
+        sys.exit(self.chained == 2 and 0 or 1)
+        return
+    end
+    if self.finished then
+        print("PASS hello flush")
+        sys.exit(0)
+    end
+end

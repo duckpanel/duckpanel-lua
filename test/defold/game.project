@@ -1,0 +1,5 @@
+[project]
+title = Duckpanel tests
+
+[bootstrap]
+main_collection = /main.collectionc

@@ -1,0 +1,5 @@
+[project]
+title = Duckpanel
+
+[library]
+include_dirs = duckpanel duckpanel_defold duckpanel.lua duckpanel_defold.lua

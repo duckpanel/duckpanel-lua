@@ -1,0 +1,155 @@
+local sdk = require("duckpanel")
+
+local hello = [[
+{"hello":{"sdk":"%s","version":"%s","contract":"1.2",
+"capabilities":["storage","exceptions","instances","await_flush","sync_storage"],
+"skips":{
+"C-PLAT-1":"Plain Lua has no device metadata API.",
+"C-PLAT-5":"Plain Lua has no project version unless supplied by the host.",
+"C-PLAT-8":"Lifecycle notifications belong to the host engine.",
+"C-PLAT-9":"Plain Lua has no page lifecycle or beacon API.",
+"C-PLAT-10":"Pure Lua provides no gzip compressor.",
+"C-PLAT-11":"Uncaught error hooks belong to the host engine.",
+"C-PLAT-12":"Plain Lua provides no console hook.",
+"C-PLAT-13":"Plain Lua provides no browser or editor development signal."
+}}}
+]]
+local line = string.format(hello, sdk.name, sdk.version)
+print((line:gsub("\n", "")))
+
+local json = require("duckpanel.json")
+local ttl = require("duckpanel.ttl")
+local socket = require("socket")
+local parse = require("socket.url").parse
+local poll = require("posix.poll").poll
+io.stdout:setvbuf("line")
+io.stdout:flush()
+
+local function reply(message)
+    io.write(json.encode(message), "\n")
+end
+
+-- The module also uses print for warnings before init.
+_G.print = function(message)
+    reply({ warning = message })
+end
+
+local client, pending
+local function send(url, headers, body, done)
+    -- A new send supersedes a timed-out or cancelled request.
+    if pending then
+        pending.conn:close()
+        pending = nil
+    end
+    local u = parse(url)
+    local conn = socket.connect(u.host, tonumber(u.port))
+    if not conn then
+        return done(nil)
+    end
+    local request = table.concat({
+        "POST " .. u.path .. "?" .. u.query .. " HTTP/1.1",
+        "Host: " .. u.authority,
+        "Content-Type: " .. headers["Content-Type"],
+        "Content-Length: " .. #body,
+        "Connection: close",
+        "",
+        body,
+    }, "\r\n")
+    if not conn:send(request) then
+        conn:close()
+        return done(nil)
+    end
+    conn:settimeout(0)
+    pending = { conn = conn, done = done, prefix = "" }
+end
+
+local function update()
+    local p = pending
+    if p then
+        local status, err, partial = p.conn:receive("*l", p.prefix)
+        if err == "timeout" then
+            p.prefix = partial
+        else
+            pending = nil
+            p.conn:close()
+            local code = status and status:match("^HTTP/%S+ (%d+)")
+            p.done(tonumber(code))
+        end
+    end
+    if client then
+        client:update()
+    end
+end
+
+local function execute(c)
+    local cmd = c.cmd
+    if cmd == "init" then
+        local o = c.options or {}
+        o.storage = sdk.io_storage(os.getenv("DUCKPANEL_CONFORMANCE_STATE_DIR"))
+        o.clock = {
+            now_ms = function()
+                return socket.gettime() * 1000
+            end,
+        }
+        o.transport = { send = send }
+        client = sdk.init(c.key, o)
+    elseif cmd == "endpoint" then
+        return sdk.resolve_endpoint(c.endpoint)
+    elseif cmd == "track" then
+        sdk.track(c.event, c.props, c.options)
+    elseif cmd == "identify" then
+        sdk.identify(c.user_id)
+    elseif cmd == "set" then
+        sdk.set_user_properties(c.props)
+    elseif cmd == "set_once" or cmd == "register" then
+        sdk[cmd](c.props)
+    elseif cmd == "add" then
+        for k, v in pairs(c.props) do
+            sdk.increment(k, v)
+        end
+    elseif cmd == "reset" or cmd == "opt_out" or cmd == "opt_in" or cmd == "has_opted_out" then
+        return sdk[cmd]()
+    elseif cmd == "capture_error" then
+        sdk.capture_error(c.message, c.context)
+    elseif cmd == "flush" or cmd == "background" or cmd == "close" then
+        local finished = false
+        sdk.flush(function()
+            finished = true
+        end)
+        while client and not finished do
+            socket.sleep(0.01)
+            update()
+        end
+        if cmd == "close" then
+            sdk.close()
+        end
+    elseif cmd == "ttl_days" then
+        return ttl.days(c.ttl, c.time_ms)
+    else
+        error("unknown command: " .. cmd)
+    end
+end
+
+local stdin = { [0] = { events = { IN = true } } }
+while true do
+    update()
+    if poll(stdin, 10) > 0 then
+        local input = io.read("*l")
+        if not input then
+            break
+        end
+        local c = json.decode(input)
+        local ok, value = pcall(execute, c)
+        if ok then
+            if value == nil then
+                value = json.null
+            end
+            reply({ id = c.id, ok = true, value = value })
+        else
+            reply({ id = c.id, ok = false, error = tostring(value) })
+        end
+        if c.cmd == "close" then
+            break
+        end
+    end
+end

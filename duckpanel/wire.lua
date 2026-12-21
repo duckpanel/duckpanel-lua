@@ -1,0 +1,97 @@
+local json = require("duckpanel.json")
+local M = { DEFAULT_ENDPOINT = "https://ingest.duckpanel.io" }
+
+local function valid_ipv6(address)
+    -- A final dotted IPv4 address occupies two of the eight groups.
+    local tail = address:match(":(%d+%.%d+%.%d+%.%d+)$")
+    if tail then
+        for octet in tail:gmatch("%d+") do
+            if octet:match("^0%d") or tonumber(octet) > 255 then
+                return false
+            end
+        end
+        address = address:sub(1, -#tail - 1) .. "0:0"
+    end
+    local expanded, gaps = address:gsub("::", ":z:")
+    if gaps > 1 or expanded:find("::") or address:match("^:[^:]") or address:match("[^:]:$") then
+        return false
+    end
+    local groups = 0
+    for group in expanded:gmatch("[^:]+") do
+        if group ~= "z" then
+            if #group > 4 or group:find("[^%x]") then
+                return false
+            end
+            groups = groups + 1
+        end
+    end
+    return (gaps == 1 and groups < 8) or (gaps == 0 and groups == 8)
+end
+
+local function valid_base(value)
+    if type(value) ~= "string" or value:find('[%s%c?#\\<>"{}|^`]') then
+        return false
+    end
+    local authority = value:lower():match("^https?://([^/]+)")
+    if not authority or value:gsub("%%%x%x", ""):find("%%") then
+        return false
+    end
+    local host = authority:gsub("^[^@]*@", "")
+    local port = host:match(":(%d+)$")
+    if port then
+        if tonumber(port) > 65535 then
+            return false
+        end
+        host = host:sub(1, -#port - 2)
+    end
+    local literal = host:match("^%[([%x:.]+)%]$")
+    if literal then
+        return valid_ipv6(literal)
+    end
+    return host:match("^[%w._~%%!$&'()*+,;=%-]+$")
+end
+
+function M.resolve_endpoint(value, warn)
+    if value == nil or value == json.null or (type(value) == "string" and value:match("^%s*$")) then
+        return M.DEFAULT_ENDPOINT
+    end
+    if valid_base(value) then
+        return (value:gsub("/+$", ""))
+    end
+    pcall(warn or print, "duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment")
+    return nil
+end
+
+function M.url(endpoint, key)
+    local escaped = key:gsub("[^a-zA-Z0-9_.!~*'()%-]", function(c)
+        return ("%%%02X"):format(c:byte())
+    end)
+    return endpoint:gsub("/+$", "") .. "/v1/batch?key=" .. escaped
+end
+
+function M.merge(super, auto, session, caller)
+    local props = json.object()
+    for _, source in ipairs({ super or {}, auto or {}, { ["$session_id"] = session }, caller or {} }) do
+        assert(json.is_object(source))
+        for k, v in pairs(source) do
+            props[k] = v
+        end
+    end
+    return props
+end
+
+function M.event(name, time, id, props, days)
+    assert(json.is_object(props))
+    return { event = name, time = time, distinct_id = id, props = props, ttl_days = days }
+end
+
+function M.batch(id, events, dropped, name, version)
+    local sdk = require("duckpanel")
+    local info = { name = name or sdk.name, version = version or sdk.version }
+    if dropped and dropped > 0 then
+        info.dropped = dropped
+    end
+    return json.encode({ batch_id = id, sdk = info, events = events })
+end
+
+return M

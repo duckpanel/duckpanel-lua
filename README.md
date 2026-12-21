@@ -1,0 +1,218 @@
+# Duckpanel Lua SDK
+
+Meets duckpanel contract 1.2. See the [conformance report](docs/conformance/contract-1.2.txt) for platform limitations.
+
+## Quick start
+
+Once the rock is published, install it from LuaRocks.
+
+```sh
+luarocks install duckpanel
+```
+
+For Defold, once the repository is public, add the release ZIP URL under
+**Project → Dependencies** in `game.project` and choose **Project → Fetch Libraries**.
+Defold supplies the host services, so you can initialise with just your project key.
+
+```lua
+local sdk = require("duckpanel_defold")
+local client = sdk.init("YOUR_PROJECT_KEY")
+```
+
+Both clients use `duckpanel.DEFAULT_ENDPOINT` (`https://ingest.duckpanel.io`)
+when you omit `endpoint`. See [Defold](#defold) for TLS and frame updates.
+
+### Connect a Lua host
+
+The core has no external dependencies and runs on LuaJIT 2.1 and Lua 5.5.
+Your host supplies an existing writable directory (`save_dir`) and an
+asynchronous HTTP POST function (`post_async`) that
+calls its callback once with the numeric HTTP status or nil on network
+failure. Keep network work off the frame loop.
+
+```lua
+local dp = require("duckpanel")
+
+local function start(key)
+    return dp.init(key, {
+        clock = { now_ms = function() return os.time() * 1000 end },
+        transport = {
+            send = function(url, headers, body, on_done)
+                post_async(url, headers, body, on_done)
+            end,
+        },
+        storage = dp.io_storage(save_dir),
+        random = random_bytes and { bytes = random_bytes },
+        ttl = { months = 1 },
+    })
+end
+
+local client = start(project_key)
+
+-- Call this every frame, even when no events are being recorded.
+local function on_frame()
+    client:update()
+end
+```
+
+- **Clock** returns Unix time in milliseconds. The example has one-second
+  resolution. Use a finer wall clock for timely retries and snapshots.
+- **Transport** receives the complete URL, headers and encoded JSON body.
+  The SDK handles batching and retries.
+- **Storage** keeps consent, identity and unsent events across launches.
+  Keep the directory stable. File names use the SHA-256 hex digest of the
+  project key with a `.json` snapshot and a journal. A custom store supplies
+  `read(name)` returning a string or nil, atomic `write(name, data)` and
+  `append(name, data)` returning booleans, and `remove(name)`.
+- **Random** is optional. Supply a function such as
+  `function(n) return rng:read(n) end` that returns exactly n random bytes.
+  Omitting it uses the shared `math.random` generator and seeds it once.
+
+After a successful `dp.init`, reuse the client. Repeated calls warn and return the first client.
+Use `dp.new(key, options)` for independent clients. Set `app_version` to
+your application's version if known. Otherwise the SDK omits it.
+
+## Self-hosting
+
+Set `endpoint` in the options passed to `dp.init` or `sdk.init`. For example,
+add this field alongside `clock` in the Lua example.
+
+```lua
+endpoint = "https://x.example/duckpanel/",
+```
+
+The SDK removes trailing slashes and keeps the path prefix, so batches go to
+`https://x.example/duckpanel/v1/batch`.
+
+The SDK never reads environment variables implicitly. To require a configured
+endpoint, have the host read it and pass it in the same options table.
+
+```lua
+endpoint = assert(os.getenv("DUCKPANEL_ENDPOINT"), "DUCKPANEL_ENDPOINT is required"),
+```
+
+An invalid explicit endpoint leaves the client uninitialised. It sends nothing
+and never falls back to the hosted default. You can call `init` again with a
+valid endpoint. The warning reads
+
+```text
+duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment
+```
+
+## Track and identify
+
+```lua
+client:track("level_started", { level = 3 })
+client:identify(user_id) -- after sign-in
+client:set_user_properties({ tier = "premium" })
+client:reset() -- on sign-out
+```
+
+## Consent
+
+```lua
+client:opt_out()
+local disabled = client:has_opted_out()
+client:opt_in() -- when the user opts back in
+```
+
+Set `opt_out_by_default = true` at initialization to start with tracking
+disabled until the user opts in.
+
+## Lifetime
+
+The shorter of the initialization and event lifetimes wins. Use whole
+months, weeks or days totaling 1 to 3650 days. Months follow the UTC calendar.
+
+```lua
+client:track("preview", { level = 3 }, { ttl = { days = 2 } })
+```
+
+## Errors and shutdown
+
+Capture failures manually. Include only context you intend to send.
+
+```lua
+local ok, err = pcall(load_level, 3)
+if not ok then
+    client:capture_error(err, { level = 3 })
+end
+```
+
+Call `client:flush(on_done)` before shutdown and keep running updates and
+HTTP callbacks until the attempt completes. Then call `client:close()`.
+Failed attempts can leave work in storage for the next launch.
+
+## Defold
+
+**TLS certificates.** By default, Defold's `http.request` does not verify TLS
+certificates. For strict checking, set `network.ssl_certificates` in
+`game.project` to a PEM bundle containing your endpoint's CA certificate.
+Use a hostname for the endpoint. Defold 1.9.8's TLS library checks the
+certificate's common name and ignores IP address subject alternative names.
+
+Attach a script to a game object in the bootstrap collection. Replace the
+placeholder with your project key. Initialize once and
+call `update` every frame, even when the game records no events.
+
+```lua
+local sdk = require("duckpanel_defold")
+
+function init(self)
+    self.client = sdk.init("YOUR_PROJECT_KEY", {
+        capture_errors = true,
+    })
+    self.client:track("game_started")
+end
+
+function update(self, dt)
+    sdk.update()
+end
+
+function final(self)
+    sdk.final()
+end
+```
+
+The returned client supports the core methods and consent options above.
+Defold supplies the clock, transport and storage. Requests use `http.request`
+with gzip when `zlib` is available. Otherwise the SDK warns once and sends
+plain JSON.
+
+- **Device properties.** Events include the mapped platform and OS, OS
+  version, language and territory as a locale, and window size when available.
+  Set `app_version` to override `project.version`. An empty version omits
+  `$app_version`.
+- **Lifecycle.** Focus loss, iconification and `final()` save state and
+  start a non-blocking flush. Pass your game's callback as
+  `window_listener(self, event, data)` in the options to keep receiving
+  window events after the SDK installs its listener.
+- **Lua errors.** Set `capture_errors = true` to install a
+  `sys.set_error_handler` callback. It reports uncaught Lua errors with
+  traceback frames, `$handled = false` and `$fatal = false`. Defold has no
+  getter for an existing handler. Pass it as `previous_error_handler` so
+  the SDK calls it with `source, message, trace` after capture.
+- **Native crashes.** Independently of `capture_errors`, initialization
+  checks for a previous crash when the `crash` module is available. Unless
+  opted out, the SDK captures one fatal `$error` with the available signal,
+  backtrace and extra data. It then releases the crash handle.
+- **Storage.** Native builds use files in the Defold save folder. On HTML5,
+  `io` writes do not persist. The SDK uses `sys.save` and `sys.load` tables
+  and writes a full snapshot for each event in place of a journal append.
+
+### [Declared platform limits](docs/conformance/defold-limits.txt)
+
+- **C-PLAT-9 (HTML5 beacon) is skipped.** Defold exposes no `pagehide` or
+  `visibilitychange` hooks or beacon API to Lua. Lifecycle flushes rely on
+  focus loss, iconification and `final()`.
+- **C-PLAT-13 (development detection) is skipped.** Defold exposes no editor
+  or development signal to Lua. Error reports default to `production` unless
+  you set `environment` explicitly in `sdk.init`.
+
+### Headless test coverage
+
+The headless engine lacks `http.request` and `crash`. The harness tests the
+transport contract over plain local HTTP using a test-only LuaSocket shim
+and tests crash conversion with a stubbed `crash` table. Native
+`http.request`, HTTPS and recovery from a real native crash remain
+unverified in headless tests.

@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0 (2026-12-21)
+
+- The first release supports LuaJIT 2.1 and Lua 5.5. The pure Lua client
+  provides frame-driven delivery, offline storage, retries, identity,
+  consent, event lifetimes and manual error capture.
+- The SDK meets duckpanel contract 1.2. Omitting the endpoint selects
+  the hosted service exposed as `DEFAULT_ENDPOINT`. An invalid explicit
+  endpoint triggers a warning and leaves the client uninitialised.
+  The [conformance report](docs/conformance/contract-1.2.txt) lists
+  platform-specific skips.
+- The Defold integration provides gzip delivery, save-folder storage,
+  HTML5 snapshots, device properties and lifecycle flushes. It supports
+  opt-in Lua error capture and reporting of native crashes from the
+  previous run.

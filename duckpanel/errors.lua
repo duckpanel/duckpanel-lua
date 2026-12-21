@@ -1,0 +1,193 @@
+local json = require("duckpanel.json")
+local wire = require("duckpanel.wire")
+local M = {}
+
+local function cut(s, n)
+    while #s > n and s:byte(n + 1) >= 128 and s:byte(n + 1) < 192 do
+        n = n - 1
+    end
+    return s:sub(1, n)
+end
+
+local function frames(trace)
+    local result = json.array()
+    for row in trace:gmatch("[^\r\n]+") do
+        local file, line, desc = row:match("^%s*(.-):(%d+):%s*(.*)$")
+        if file then
+            local path = "/" .. file:gsub("\\", "/")
+            local app = not path:find("/duckpanel/", 1, true)
+            if app or #result > 0 then
+                local name = desc:match("'([^']+)'") or desc:gsub("^in ", "")
+                table.insert(
+                    result,
+                    { file = cut(file, 1024), line = tonumber(line), ["function"] = cut(name, 1024), in_app = app }
+                )
+                if #result == 100 then
+                    break
+                end
+            end
+        end
+    end
+    return result
+end
+
+local function evict(limiter, now)
+    local oldest
+    for key, state in pairs(limiter.keys) do
+        if now - state[#state] >= 60000 then
+            limiter.keys[key] = nil
+            limiter.count = limiter.count - 1
+        elseif not oldest or state.seen < limiter.keys[oldest].seen then
+            oldest = key
+        end
+    end
+    if limiter.count >= 1000 then
+        limiter.keys[oldest] = nil
+        limiter.count = limiter.count - 1
+    end
+end
+
+local function admit(limiter, p, now)
+    local top = p["$frames"][1] or {}
+    local key =
+        json.encode({ p["$error_type"], p["$error_message"], top.file or "", top.line or 0, top["function"] or "" })
+    local state = limiter.keys[key]
+    if not state then
+        if limiter.count >= 1000 then
+            evict(limiter, now)
+        end
+        state = { suppressed = 0 }
+        limiter.keys[key] = state
+        limiter.count = limiter.count + 1
+    end
+    limiter.sequence = limiter.sequence + 1
+    state.seen = limiter.sequence
+    while state[1] and now - state[1] >= 60000 do
+        table.remove(state, 1)
+    end
+    if #state >= 5 then
+        state.suppressed = state.suppressed + 1
+        return false
+    end
+    table.insert(state, now)
+    p["$repeats"], state.suppressed = state.suppressed, 0
+    return true
+end
+
+local function normalize(p, edited)
+    for _, key in ipairs({ "$error_type", "$release", "$debug_id", "$update_id", "$environment" }) do
+        if p[key] then
+            p[key] = cut(p[key], 1024)
+        end
+    end
+    p["$error_message"] = cut(p["$error_message"], 8192)
+    if not edited then
+        return
+    end
+    local stack, trail = json.array(), json.array()
+    for _, f in ipairs(p["$frames"] or {}) do
+        if f.in_app ~= false or #stack > 0 then
+            for _, k in ipairs({ "file", "function" }) do
+                if f[k] then
+                    f[k] = cut(f[k], 1024)
+                end
+            end
+            table.insert(stack, f)
+            if #stack == 100 then
+                break
+            end
+        end
+    end
+    local crumbs = p["$trail"] or {}
+    for i = math.max(1, #crumbs - 99), #crumbs do
+        local crumb = crumbs[i]
+        if #json.encode(crumb) > 2048 then
+            crumb.data = nil
+        end
+        if #json.encode(crumb) <= 2048 then
+            table.insert(trail, crumb)
+        end
+    end
+    p["$frames"], p["$trail"] = stack, trail
+    if not json.is_object(p["$context"]) then
+        p["$context"] = nil
+    end
+end
+
+-- Remove oldest crumbs, then deepest frames. Account for the comma when an element remains.
+local function fit(p)
+    local size = #json.encode(p)
+    for _, k in ipairs({ "$trail", "$frames" }) do
+        local list = p[k]
+        while size > 65536 and #list > 0 do
+            local item = table.remove(list, k == "$trail" and 1 or #list)
+            size = size - #json.encode(item) - (#list > 0 and 1 or 0)
+        end
+    end
+    if size > 65536 then
+        p["$context"] = nil
+    end
+    assert(#json.encode(p) <= 65536)
+    return p
+end
+
+function M.report(c, err, context, trace)
+    local handled = trace == nil
+    local o = c.error_options
+    local data = json.object()
+    if type(context) == "string" then
+        trace = context
+    elseif context ~= nil then
+        assert(json.is_object(context))
+        for k, v in pairs(context) do
+            if k ~= "traceback" then
+                data[k] = v
+            end
+        end
+        trace = context.traceback or trace
+    end
+    local p = {
+        ["$error_type"] = "Error",
+        ["$error_message"] = tostring(err),
+        ["$handled"] = handled,
+        ["$fatal"] = false,
+        ["$repeats"] = 0,
+        ["$environment"] = o.environment or "production",
+        ["$release"] = o.release,
+        ["$debug_id"] = o.debug_id,
+        ["$update_id"] = o.update_id,
+        ["$frames"] = frames(trace or debug.traceback("", 2)),
+        ["$trail"] = json.decode(json.encode(c.trail)),
+    }
+    if next(data) then
+        local ok, encoded = pcall(json.encode, data)
+        if ok then
+            p["$context"] = json.decode(encoded)
+        else
+            c.warn("invalid error context ignored")
+        end
+    end
+    normalize(p)
+    if o.before_send then
+        local trail = c.trail
+        p = o.before_send(fit(p))
+        if not p or c.out or trail ~= c.trail then
+            return
+        end
+        p = json.decode(json.encode(p))
+        normalize(p, true)
+    end
+    return p
+end
+
+function M.props(c, p, session, now)
+    if not admit(c.limiter, p, now) then
+        return
+    end
+    local merged = wire.merge(c.state.super, c.auto, session, p)
+    if #json.encode(merged) <= 65536 then
+        return merged
+    end
+    return fit(wire.merge(nil, c.auto, session, p))
+end
+return M

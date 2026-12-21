@@ -1,0 +1,2 @@
+embedded_instances { id: "tests" data: "components { id: \"tests\" component: \"/main.script\" }" }
+name: "main"
