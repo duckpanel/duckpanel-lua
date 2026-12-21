@@ -4,14 +4,19 @@ Meets duckpanel contract 1.2. See the [conformance report](docs/conformance/cont
 
 ## Quick start
 
-Once the rock is published, install it from LuaRocks.
+Install it from LuaRocks.
 
 ```sh
 luarocks install duckpanel
 ```
 
-For Defold, once the repository is public, add the release ZIP URL under
-**Project → Dependencies** in `game.project` and choose **Project → Fetch Libraries**.
+For Defold, add the release ZIP URL under **Project → Dependencies** in
+`game.project` and choose **Project → Fetch Libraries**:
+
+```
+https://github.com/duckpanel/duckpanel-lua/archive/refs/tags/v0.1.0.zip
+```
+
 Defold supplies the host services, so you can initialise with just your project key.
 
 ```lua
