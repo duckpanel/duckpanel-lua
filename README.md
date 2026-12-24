@@ -251,22 +251,41 @@ plain JSON.
   traceback frames, `$handled = false` and `$fatal = false`. Defold has no
   getter for an existing handler. Pass it as `previous_error_handler` so
   the SDK calls it with `source, message, trace` after capture.
-- **Native crashes.** Independently of `capture_errors`, initialization
-  checks for a previous crash when the `crash` module is available. Unless
-  opted out, the SDK captures one fatal `$error` with the available signal,
-  backtrace and extra data. It then releases the crash handle.
+- **Native crashes.** On the next launch, the SDK reads Defold’s crash
+  record if the `crash` module is available. Unless the player has opted
+  out, it sends one fatal `$error` with `$mechanism` set to `"signal"`.
+  This works independently of `capture_errors`.
+
+  The report includes the signal and the native addresses on the crashing
+  thread’s stack. It lists only the modules containing those addresses,
+  each with its name and load address. On macOS and Linux, the SDK adds
+  function names when the system writes them into the record’s text.
+  It leaves out the crash handler’s own frames when it can identify them.
+  If it cannot read the stack as native frames, it warns once and sends
+  the available signal, backtrace and extra data as before.
+
+  The SDK reserves crash user field 31 for the screen that was current
+  at the crash. **Do not use user field 31** in your game.
+
+  Defold records no debug ID, so reports are grouped by module and address
+  offset and are not symbolicated.
+
+  Reading the record on a real Defold engine remains unverified. The
+  headless engine has no `crash` module. Tests use stand-ins that match
+  Defold 1.9.8’s crash API. The conformance suite uses a stand-in engine.
 - **Storage.** Native builds use files in the Defold save folder. On HTML5,
   `io` writes do not persist. The SDK uses `sys.save` and `sys.load` tables
   and writes a full snapshot for each event in place of a journal append.
 
 ### Performance
 
-Call `sdk.update(dt)` every frame. If you omit `dt`, the SDK warns once
-and its clock does not advance.
+Call `sdk.update(dt)` every frame. If `dt` is missing or invalid, the SDK
+warns once and adds nothing to its clock. If this happens on the first
+frame, the next valid frame still counts as the first frame.
 
 The clock adds up Defold’s `dt` values, with one-frame resolution. Defold
 caps `dt` at `engine.max_time_step` (0.5 seconds by default). On a frame
-that hits the cap or on the first frame (where `dt` is zero), the SDK uses
+that hits the cap, or on the first frame, the SDK uses
 the wall time since the previous frame or initialisation if it exceeds
 `dt` and is at most 60 seconds. Longer gaps count as `dt`. A backwards
 wall-clock change never moves the SDK clock back. Without LuaSocket, the
@@ -274,8 +293,9 @@ SDK warns once and uses only `dt`. The first frame after focus returns or
 the window is restored counts only `dt` and contributes no frame sample or hang.
 
 - **App start.** Cold start runs from `sdk.init` to the first drawn frame.
-  Engine boot before Lua runs is invisible. Warm start runs from the return
-  to focus after iconification to the first drawn frame after that return.
+  Engine boot before Lua runs is invisible. Every return to focus is treated
+  as a resume; only a return after iconification is a warm start. Warm start
+  runs from that return to the first drawn frame.
 - **Frames and hangs.** The SDK groups `$frame_stats` by screen in one-minute
   windows. A single frame lasting at least `hang_threshold_ms` counts as a
   hang. The SDK reports the duration only. No second Lua thread can read
@@ -313,8 +333,10 @@ end
 
 ### Headless test coverage
 
-The headless engine lacks `http.request` and `crash`. The harness tests the
-transport contract over plain local HTTP using a test-only LuaSocket shim
-and tests crash conversion with a stubbed `crash` table. Native
-`http.request`, HTTPS and recovery from a real native crash remain
-unverified in headless tests.
+The headless engine lacks `http.request` and `crash`. The harness tests
+transport over plain local HTTP using a test-only LuaSocket shim. Native
+`http.request` and HTTPS remain unverified in headless tests.
+
+Tests exercise the crash reader with stand-ins for Defold 1.9.8’s crash
+API. The conformance suite runs against a stand-in engine. Reading a
+crash record on a real Defold engine remains unverified.

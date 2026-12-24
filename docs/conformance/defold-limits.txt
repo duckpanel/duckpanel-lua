@@ -18,3 +18,14 @@ Only sdk.http_request calls and sdk.load_proxy loads are measured.
 The clock adds dt. On the first frame or when dt reaches engine.max_time_step,
 it uses elapsed wall time if longer than dt and at most 60 seconds. Longer
 gaps, frames without LuaSocket and the first frame after resume use dt only.
+
+Reading a crash record on a real Defold engine remains unverified. The
+headless engine has no crash module. Conformance uses a stand-in engine.
+
+Defold records no debug ID. Reports are grouped by module and address
+offset and are not symbolicated.
+
+The SDK reserves crash user field 31 for the screen at the time of the crash.
+
+On Linux and Android, a module's load address is the start of its executable
+mapping.

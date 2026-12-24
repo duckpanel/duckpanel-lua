@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Report native frames and the modules they use from Defold’s crash record.
+- Read the screen at the time of the crash from Defold crash user field 31.
+- Limit `$modules` in error reports to 50 entries and 16 KiB.
+- Keep Defold’s first-frame timing rule when the first `dt` is invalid.
 - Record custom timings with `time`, `time_end` and a host-supplied
   `clock.monotonic_ms` function.
 - Set the current screen with `screen` and normalise paths with `route_name`.
