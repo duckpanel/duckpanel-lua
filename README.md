@@ -1,6 +1,6 @@
 # Duckpanel Lua SDK
 
-Meets duckpanel contract 1.2. See the [conformance report](docs/conformance/contract-1.2.txt) for platform limitations.
+Meets duckpanel contract 1.3. See the [conformance report](docs/conformance/contract-1.3.txt) for platform limitations.
 
 ## Quick start
 
@@ -40,7 +40,10 @@ local dp = require("duckpanel")
 
 local function start(key)
     return dp.init(key, {
-        clock = { now_ms = function() return os.time() * 1000 end },
+        clock = {
+            now_ms = function() return os.time() * 1000 end,
+            monotonic_ms = host_monotonic_ms, -- optional function supplied by the host
+        },
         transport = {
             send = function(url, headers, body, on_done)
                 post_async(url, headers, body, on_done)
@@ -113,6 +116,40 @@ client:set_user_properties({ tier = "premium" })
 client:reset() -- on sign-out
 ```
 
+## Custom timings
+
+Supply a function in `clock.monotonic_ms` that returns elapsed milliseconds
+from a fixed origin and never goes backwards. Without it, the first `time`
+call warns and timings are disabled. Defold supplies no monotonic clock in
+this version.
+
+```lua
+client:time("load_level")
+load_level(3)
+client:time_end("load_level", { level = 3 })
+```
+
+`time_end` records a `$timing` event with the duration rounded to the nearest
+millisecond. Starting the same name again restarts the timer.
+
+## Screens
+
+Call `client:screen("Inventory")` when the view changes. Error reports include
+the current `$screen_name`. For routes, `dp.route_name` strips queries and
+fragments and replaces ID-like segments with `*`.
+
+```lua
+client:screen(dp.route_name("/orders/8841?tab=items")) -- /orders/*
+```
+
+## Performance options
+
+This version measures nothing automatically. At initialisation, the
+`performance` table accepts `app_start`, `screen_load`, `web_vitals`, `hangs`,
+`frames` and `network`. Set a switch to `false` to disable it.
+`performance_sample_rate` ranges from 0 to 1 (default 1) and applies to
+screen loads, frames and network calls. Custom timings are always unsampled.
+
 ## Consent
 
 ```lua
@@ -143,6 +180,14 @@ if not ok then
     client:capture_error(err, { level = 3 })
 end
 ```
+
+### `dp.wrap`
+
+After `dp.init`, use `dp.wrap(fn)` to return a function that reports uncaught
+errors and rethrows them. It rethrows Lua interrupts without reporting them
+when the error is `interrupted!` or ends in `:<line number>: interrupted!`.
+
+### Shutdown
 
 Call `client:flush(on_done)` before shutdown and keep running updates and
 HTTP callbacks until the attempt completes. Then call `client:close()`.

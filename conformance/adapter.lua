@@ -1,7 +1,7 @@
 local sdk = require("duckpanel")
 
 local hello = [[
-{"hello":{"sdk":"%s","version":"%s","contract":"1.2",
+{"hello":{"sdk":"%s","version":"%s","contract":"1.3",
 "capabilities":["storage","exceptions","instances","await_flush","sync_storage"],
 "skips":{
 "C-PLAT-1":"Plain Lua has no device metadata API.",
@@ -34,6 +34,7 @@ _G.print = function(message)
     reply({ warning = message })
 end
 
+local mono = 0
 local client, pending
 local function send(url, headers, body, done)
     -- A new send supersedes a timed-out or cancelled request.
@@ -90,6 +91,9 @@ local function execute(c)
             now_ms = function()
                 return socket.gettime() * 1000
             end,
+            monotonic_ms = function()
+                return mono
+            end,
         }
         o.transport = { send = send }
         client = sdk.init(c.key, o)
@@ -110,7 +114,26 @@ local function execute(c)
     elseif cmd == "reset" or cmd == "opt_out" or cmd == "opt_in" or cmd == "has_opted_out" then
         return sdk[cmd]()
     elseif cmd == "capture_error" then
-        sdk.capture_error(c.message, c.context)
+        if c.unhandled == true then
+            pcall(sdk.wrap(function()
+                error(c.message, 0)
+            end))
+        else
+            sdk.capture_error(c.message, c.context)
+        end
+    elseif cmd == "clock" then
+        mono = mono + c.advance_ms
+        update()
+    elseif cmd == "screen" then
+        sdk.screen(c.name)
+    elseif cmd == "route" then
+        sdk.screen(sdk.route_name(c.path))
+    elseif cmd == "route_name" then
+        return sdk.route_name(c.route)
+    elseif cmd == "time" then
+        sdk.time(c.name)
+    elseif cmd == "time_end" then
+        sdk.time_end(c.name, c.props)
     elseif cmd == "flush" or cmd == "background" or cmd == "close" then
         local finished = false
         sdk.flush(function()

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Record custom timings with `time`, `time_end` and a host-supplied
+  `clock.monotonic_ms` function.
+- Set the current screen with `screen` and normalise paths with `route_name`.
+  Error reports include `$screen_name` when set and `$mechanism` (`exception`
+  for Lua errors, `signal` for previous Defold crashes).
+- `track` now refuses `$timing`, `$app_start`, `$screen_load`, `$web_vitals`,
+  `$hang`, `$frame_stats` and `$network_stats`.
+- Added `performance` and `performance_sample_rate` options. This version
+  takes no automatic measurements.
+- `wrap` rethrows Lua interrupts without reporting them.
+
 ## 0.1.0 (2026-12-21)
 
 - The first release supports LuaJIT 2.1 and Lua 5.5. The pure Lua client
