@@ -2,7 +2,7 @@ local dp = require("duckpanel")
 local wire = require("duckpanel.wire")
 local json = require("duckpanel.json")
 
-describe("custom timings", function()
+describe("performance events", function()
     local now, mono, warnings, options
     before_each(function()
         now, mono, warnings = 0, 0, {}
@@ -157,6 +157,138 @@ describe("custom timings", function()
         c:reset()
         c:time_end("a")
         assert.equals(1, #c.state.queue)
+    end)
+
+    it("uses inclusive histogram bounds after rounding", function()
+        assert.same({ 4, 8, 12, 17, 25, 33, 50, 75, 100, 150, 250, 400, 700, 1000, 2000 }, wire.frames)
+        assert.same({ 10, 25, 50, 100, 150, 250, 400, 600, 1000, 1500, 2500, 4000, 6000, 10000, 30000 }, wire.network)
+        assert.equals(4, wire.bucket(wire.frames, 16.5))
+        assert.equals(5, wire.bucket(wire.frames, 17.5))
+    end)
+
+    it("queues one minute from the first value without touching the session", function()
+        local c = dp.new("abc", options)
+        c:register({ plan = "pro" })
+        local session = c.session
+        mono = 90000
+        for _, ms in ipairs({ 3, 4, 5, 16, 17, 18, 700, 701, 2001 }) do
+            c:_record_frame(ms)
+        end
+        c:screen("play")
+        c:_record_frame(16.5)
+        c:_record_call("/a", "get", 10, 404)
+        c:_record_call("/a", "GET", 11, 500)
+        c:_record_call("/a", "get", 30001)
+        c:_record_call("/a", "post", 10, 200)
+        mono = 149999
+        c:update()
+        assert.equals(0, c.count)
+        mono = 150000
+        c:update()
+        assert.equals(4, #c.state.queue)
+        local groups = {}
+        for _, event in ipairs(c.state.queue) do
+            local p = event.props
+            assert.is_nil(p.plan)
+            assert.is_nil(p["$session_id"])
+            assert.equals(p["$scene"] and "$frame_stats" or "$network_stats", event.event)
+            groups[p["$scene"] or p["$endpoint"] .. p["$method"]] = p
+        end
+        assert.equals("[2,1,0,2,1,0,0,0,0,0,0,0,1,1,0,1]", json.encode(groups.unknown["$buckets"]))
+        assert.equals(1, groups.play["$buckets"][4])
+        assert.equals("[1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1]", json.encode(groups["/aGET"]["$buckets"]))
+        assert.equals(2, groups["/aGET"]["$failed"])
+        assert.equals(0, groups["/aPOST"]["$failed"])
+        now = 1800001
+        c:_record_frame(1)
+        c:close()
+        assert.equals(5, c.count)
+        assert.equals(session, c.session)
+        assert.equals(0, c.last_event)
+    end)
+
+    it("keeps the first ten scenes and fifty pairs and folds overflow", function()
+        options.flush_at = 100
+        local c = dp.new("abc", options)
+        for i = 1, 51 do
+            if i <= 11 then
+                c:screen("s" .. i)
+                c:_record_frame(1)
+            end
+            c:_record_call("/" .. i, "get", 1)
+        end
+        c:screen("s1")
+        c:_record_frame(1)
+        c:_record_call("/1", "get", 1)
+        mono = 60000
+        c:update()
+        assert.equals(62, #c.state.queue)
+        local counts = {}
+        for _, e in ipairs(c.state.queue) do
+            local p = e.props
+            counts[p["$scene"] or p["$endpoint"] .. p["$method"]] = p["$buckets"][1]
+        end
+        for i = 1, 50 do
+            local n = i == 1 and 2 or 1
+            if i <= 10 then
+                assert.equals(n, counts["s" .. i])
+            end
+            assert.equals(n, counts["/" .. i .. "GET"])
+        end
+        assert.equals(1, counts.other)
+        assert.equals(1, counts.otherOTHER)
+    end)
+
+    it("drops only invalid values and sends the retained window on close after reset", function()
+        local sent
+        options.transport.send = function(_, _, body)
+            sent = json.decode(body).events
+        end
+        local c = dp.new("abc", options)
+        c:_record_call("/a", "get", 1)
+        for _, ms in ipairs({ -1, 0 / 0, math.huge, "1" }) do
+            c:_record_frame(ms)
+            c:_record_call("/a", "get", ms)
+        end
+        assert.equals(8, #warnings)
+        for _, line in ipairs(warnings) do
+            assert.matches("^duckpanel: ", line)
+        end
+        c:reset()
+        c:_record_call("/a", "get", 2)
+        c:close()
+        assert.equals(1, #sent)
+        assert.equals(2, sent[1].props["$buckets"][1])
+        assert.equals(2, sent[1].props["$failed"])
+    end)
+
+    it("skips disabled measurements and discards the window on opt-out", function()
+        local sends = 0
+        options.transport.send = function()
+            sends = sends + 1
+        end
+        local function record(c)
+            c:_record_frame(1)
+            c:_record_call("/a", "get", 1)
+        end
+        local c = dp.new("abc", options)
+        record(c)
+        c:opt_out()
+        record(c)
+        c:opt_in()
+        c:close()
+        options.performance = { frames = false, network = false }
+        local disabled = dp.new("abc", options)
+        options.performance, options.performance_sample_rate = nil, 0
+        local excluded = dp.new("abc", options)
+        options.performance_sample_rate, options.clock.monotonic_ms = 1, nil
+        for _, client in ipairs({ disabled, excluded, dp.new("abc", options) }) do
+            record(client)
+            assert.is_nil(client.window)
+            client:close()
+        end
+        assert.equals(0, sends)
+        assert.same({}, warnings)
     end)
 
     it("warns before module initialization", function()

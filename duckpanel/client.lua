@@ -232,6 +232,77 @@ function methods._measures(c, kind)
         and (not sampled[kind] or c.state.sample < c.performance_sample_rate)
 end
 
+local function pair_key(endpoint, method)
+    return #endpoint .. ":" .. endpoint .. method
+end
+
+local function record(c, kind, ms, name, method, status)
+    if not methods._measures(c, kind) then
+        return
+    end
+    local index = wire.bucket(wire[kind], ms)
+    if not index then
+        c.warn("invalid duration for " .. kind)
+        return
+    end
+    local call = kind == "network"
+    if call then
+        method = method:upper()
+    end
+    local w = c.window
+    if not w then
+        w = { start = c.monotonic_ms(), frames = { count = 0, groups = {} }, network = { count = 0, groups = {} } }
+        c.window = w
+    end
+    local data = w[kind]
+    local key = call and pair_key(name, method) or name
+    if not data.groups[key] and data.count >= (call and 50 or 10) then
+        name, method = "other", "OTHER"
+        key = call and pair_key(name, method) or name
+    end
+    local fields = data.groups[key]
+    if not fields then
+        fields = { ["$buckets"] = json.array() }
+        for i = 1, 16 do
+            fields["$buckets"][i] = 0
+        end
+        if call then
+            fields["$endpoint"], fields["$method"], fields["$failed"] = name, method, 0
+        else
+            fields["$scene"] = name
+        end
+        data.groups[key] = fields
+        data.count = data.count + 1
+    end
+    local buckets = fields["$buckets"]
+    buckets[index] = buckets[index] + 1
+    if call and (status == nil or status >= 500) then
+        fields["$failed"] = fields["$failed"] + 1
+    end
+end
+
+function methods._record_frame(c, ms)
+    record(c, "frames", ms, c.screen_name or "unknown")
+end
+
+function methods._record_call(c, endpoint, method, ms, status)
+    record(c, "network", ms, endpoint, method, status)
+end
+
+local function end_window(c)
+    local w = c.window
+    if not w then
+        return
+    end
+    c.window = nil
+    for _, fields in pairs(w.frames.groups) do
+        perf(c, "$frame_stats", fields, nil, true)
+    end
+    for _, fields in pairs(w.network.groups) do
+        perf(c, "$network_stats", fields, nil, true)
+    end
+end
+
 function methods.time(c, name)
     if c.out then
         return
@@ -311,12 +382,16 @@ function methods.flush(c, done)
     pump(c)
 end
 function methods.close(c)
+    end_window(c)
     methods.flush(c)
     if c.save_at then
         storage.save(c)
     end
 end
 function methods.update(c)
+    if c.window and wire.round(c.monotonic_ms() - c.window.start) >= 60000 then
+        end_window(c)
+    end
     local now = c.now()
     if c.flight and now >= c.flight.deadline then
         finish(c, c.flight, nil)
@@ -404,6 +479,7 @@ local function wipe(c)
     queue.restore(c, s)
 end
 function methods.opt_out(c)
+    c.window = nil
     c.timers, c.timer_count = {}, 0
     c.out, c.state.opted_out, c.trail = true, true, json.array()
     wipe(c)

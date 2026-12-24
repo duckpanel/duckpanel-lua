@@ -9,6 +9,25 @@ function M.round(x)
     return r
 end
 
+M.frames = { 4, 8, 12, 17, 25, 33, 50, 75, 100, 150, 250, 400, 700, 1000, 2000 }
+M.network = { 10, 25, 50, 100, 150, 250, 400, 600, 1000, 1500, 2500, 4000, 6000, 10000, 30000 }
+
+function M.bucket(bounds, ms)
+    if type(ms) ~= "number" then
+        return
+    end
+    ms = M.round(ms)
+    if not (ms >= 0 and ms < math.huge) then
+        return
+    end
+    for i, bound in ipairs(bounds) do
+        if ms <= bound then
+            return i
+        end
+    end
+    return 16
+end
+
 local hex = "[0-9A-Fa-f]"
 local four = hex:rep(4)
 local uuid = "^" .. four:rep(2) .. "-" .. (four .. "-"):rep(3) .. four:rep(3) .. "$"
