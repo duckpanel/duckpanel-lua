@@ -3,7 +3,7 @@ local sdk = require("duckpanel")
 local hello = [[
 {"hello":{"sdk":"%s","version":"%s","contract":"1.3",
 "capabilities":["storage","exceptions","instances","await_flush","sync_storage",
-"network","app_start","screen_load","hangs","frames"],
+"network","app_start","screen_load","hangs","frames","native_frames"],
 "skips":{
 "C-PLAT-1":"Plain Lua has no device metadata API.",
 "C-PLAT-5":"Plain Lua has no project version unless supplied by the host.",
@@ -33,6 +33,62 @@ end
 -- The module also uses print for warnings before init.
 _G.print = function(message)
     reply({ warning = message })
+end
+
+-- Stand in for Defold's crash API across adapter launches.
+local crash = require("duckpanel_defold.crash")
+local state_dir = os.getenv("DUCKPANEL_CONFORMANCE_STATE_DIR")
+local crash_path = state_dir .. "/defold-crash.json"
+local api, fields = {}, {}
+local previous
+
+function api.set_user_field(i, value)
+    fields[tostring(i)] = value
+end
+
+function api.load_previous()
+    local file = io.open(crash_path, "r")
+    if file then
+        local data = file:read("*a")
+        file:close()
+        previous = json.decode(data)
+        return 1
+    end
+end
+
+for _, key in ipairs({ "signum", "backtrace", "modules", "extra_data" }) do
+    api["get_" .. key] = function()
+        return previous[key]
+    end
+end
+
+function api.get_user_field(_, i)
+    return previous.fields[tostring(i)] or ""
+end
+
+function api.release()
+    previous = nil
+    assert(os.remove(crash_path))
+end
+
+local function write_crash()
+    local data = json.encode({
+        signum = 11,
+        fields = fields,
+        modules = {
+            { name = "libgame.so", address = "0x7103000000" },
+            { name = "libsystem.so", address = "0x7f00000000" },
+        },
+        backtrace = { "0x710300213c", "0x7103004010", "0x7f00001020" },
+        extra_data = [[
+0   libgame.so     0x000000710300213c Update + 12
+1   libgame.so     0x0000007103004010 GameLoop + 16
+2   libsystem.so   0x0000007f00001020 Run + 32
+]],
+    })
+    local file = assert(io.open(crash_path, "w"))
+    assert(file:write(data))
+    assert(file:close())
 end
 
 local mono = 0
@@ -97,7 +153,7 @@ local function execute(c)
                 return name
             end
         end
-        o.storage = sdk.io_storage(os.getenv("DUCKPANEL_CONFORMANCE_STATE_DIR"))
+        o.storage = sdk.io_storage(state_dir)
         o.clock = {
             now_ms = function()
                 return socket.gettime() * 1000
@@ -108,6 +164,11 @@ local function execute(c)
         }
         o.transport = { send = send }
         client = sdk.init(c.key, o)
+        if client then
+            crash.report_previous(client, api)
+        end
+    elseif cmd == "crash" then
+        write_crash()
     elseif cmd == "endpoint_name" then
         return sdk.endpoint_name(c.url)
     elseif cmd == "perf_start" then
@@ -153,8 +214,10 @@ local function execute(c)
         update()
     elseif cmd == "screen" then
         sdk.screen(c.name)
+        crash.remember_screen(api, client and client.screen_name)
     elseif cmd == "route" then
         sdk.screen(sdk.route_name(c.path))
+        crash.remember_screen(api, client and client.screen_name)
     elseif cmd == "route_name" then
         return sdk.route_name(c.route)
     elseif cmd == "time" then
@@ -198,7 +261,9 @@ while true do
         else
             reply({ id = c.id, ok = false, error = tostring(value) })
         end
-        if c.cmd == "close" then
+        if ok and c.cmd == "crash" then
+            os.exit(0)
+        elseif c.cmd == "close" then
             break
         end
     end
