@@ -49,6 +49,15 @@ describe("delivery", function()
             },
         }
     end)
+    it("adds no crumb or network measurement for a file URL ending in a slash", function()
+        o.clock.monotonic_ms = o.clock.now_ms
+        local c = new()
+        assert.is_true(c:_measures("network"))
+        assert.equals(0, #c.trail)
+        c:_measure_call("file:///app/data/", "GET", 1)
+        assert.equals(0, #c.trail)
+        assert.is_nil(c.window)
+    end)
     it("refuses SDK event names in track and still queues ordinary events and user updates", function()
         local c = new()
         local q = c.state.queue
