@@ -31,7 +31,41 @@ describe("Defold frame clock", function()
         assert.equals(600, c.now())
     end)
 
-    it("warns once and refreshes the wall reference on invalid dt", function()
+    it("keeps the first wall gap after a missing dt", function()
+        local wall = 0
+        local c = clock.new(0.5, function()
+            return wall
+        end, function() end)
+        wall = 0.02
+        assert.is_nil(c.step(nil))
+        assert.equals(0, c.now())
+        wall = wall + 0.01
+        assert.is_nil(c.step(0))
+        assert.equals(30, c.now())
+    end)
+
+    it("ignores invalid dt between normal frames and between capped frames", function()
+        local wall = 0
+        local c = clock.new(0.5, function()
+            return wall
+        end, function() end)
+        assert.is_nil(c.step(0))
+        assert.equals(16, c.step(0.016))
+        wall = 1
+        assert.is_nil(c.step(-1))
+        wall = 2
+        assert.equals(20, c.step(0.02))
+        assert.equals(36, c.now())
+        wall = 3
+        assert.equals(1000, c.step(0.5))
+        wall = 4
+        assert.is_nil(c.step(math.huge))
+        wall = 5
+        assert.equals(2000, c.step(0.5))
+        assert.equals(3036, c.now())
+    end)
+
+    it("warns once and keeps the wall reference on invalid dt", function()
         local wall, warnings = 0, {}
         local c = clock.new(0.5, function()
             return wall
@@ -45,6 +79,8 @@ describe("Defold frame clock", function()
         assert.is_nil(c.step(0 / 0))
         assert.equals(0, c.now())
         assert.same({ "duckpanel: pass dt to update for performance measuring" }, warnings)
+        assert.is_nil(c.step(0.5))
+        assert.equals(10000, c.now())
         assert.equals(500, c.step(0.5))
     end)
 end)

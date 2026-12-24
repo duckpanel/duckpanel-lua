@@ -5,8 +5,6 @@ function M.new(cap_s, wall, warn)
     local elapsed, first, warned = 0, true, false
 
     local function step(dt, resumed)
-        local start, initial = previous, first
-        previous, first = wall and wall(), false
         if type(dt) ~= "number" or not (dt >= 0 and dt < math.huge) then
             if not warned then
                 warned = true
@@ -15,6 +13,8 @@ function M.new(cap_s, wall, warn)
             return nil
         end
 
+        local start, initial = previous, first
+        previous, first = wall and wall(), false
         local ms = dt * 1000
         local stalled = initial or (cap_s > 0 and dt >= cap_s - 1e-6)
         if stalled and not resumed and start and previous then
