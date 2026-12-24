@@ -18,10 +18,13 @@ local function frames(trace)
             local app = not path:find("/duckpanel/", 1, true)
             if app or #result > 0 then
                 local name = desc:match("'([^']+)'") or desc:gsub("^in ", "")
-                table.insert(
-                    result,
-                    { file = cut(file, 1024), line = tonumber(line), ["function"] = cut(name, 1024), in_app = app }
-                )
+                local number = tonumber(line)
+                table.insert(result, {
+                    file = cut(file, 1024),
+                    line = number >= 1 and number or nil,
+                    ["function"] = cut(name, 1024),
+                    in_app = app,
+                })
                 if #result == 100 then
                     break
                 end
@@ -149,6 +152,7 @@ function M.report(c, err, context, trace)
     local p = {
         ["$error_type"] = "Error",
         ["$error_message"] = tostring(err),
+        ["$mechanism"] = "exception",
         ["$handled"] = handled,
         ["$fatal"] = false,
         ["$repeats"] = 0,

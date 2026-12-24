@@ -78,6 +78,7 @@ try {
     ])
     const fatal = requests[2].body.events[0].props
     assert.equal(fatal.$fatal, true)
+    assert.equal(fatal.$mechanism, "signal")
     assert.equal(fatal.$handled, false)
     assert.equal(fatal.$context.signal, 11)
     assert.deepEqual(fatal.$context.backtrace, ["0x123"])
@@ -86,6 +87,7 @@ try {
     for (const p of reports) {
         assert.equal(p.$handled, false)
         assert.equal(p.$fatal, false)
+        assert.equal(p.$mechanism, "exception")
         assert.match(p.$error_message, /script failure/)
         assert.match(p.$frames[0].file, /main.script$/)
         assert.equal(p.$frames[0].in_app, true)
@@ -96,6 +98,7 @@ try {
     assert.deepEqual(requests.slice(6).map(r => r.body.events.map(e => e.event)), [["$error"]])
     const fallback = requests[6].body.events[0].props
     assert.equal(fallback.$fatal, true)
+    assert.equal(fallback.$mechanism, "signal")
     assert.equal(fallback.$handled, false)
     assert.equal(fallback.$context.signal, undefined)
     assert.deepEqual(fallback.$context.backtrace, ["0x123"])

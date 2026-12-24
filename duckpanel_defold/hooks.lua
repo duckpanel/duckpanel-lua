@@ -27,6 +27,7 @@ local function report_crash(client, api, handle)
     local options = client.error_options
     local previous = options.before_send
     options.before_send = function(report)
+        report["$mechanism"] = "signal"
         report["$fatal"] = true
         report["$error_type"] = "NativeCrash"
         if previous then

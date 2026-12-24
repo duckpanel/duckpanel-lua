@@ -32,6 +32,9 @@ end
 function M.wrap(fn)
     return function(...)
         local function report(err)
+            if type(err) == "string" and (err == "interrupted!" or err:match(":%d+: interrupted!$")) then
+                return err
+            end
             M.capture_error(err, nil, debug.traceback("", 2))
             return err
         end

@@ -169,7 +169,46 @@ describe("manual errors", function()
         assert.is_true(#json.encode(last(c)) <= 65536)
         assert.is_nil(last(c)["$context"])
     end)
+    it("keeps frames with unknown lines", function()
+        local c = dp.new("abc", o)
+        c:capture_error("bad", "app.lua:0: in function 'f'")
+        assert.same({ file = "app.lua", ["function"] = "f", in_app = true }, last(c)["$frames"][1])
+    end)
+    it("leaves no error on wrapped exit", function()
+        local pipe = assert(io.popen("mktemp -d"))
+        local dir = assert(pipe:read("*l"))
+        pipe:close()
+        local interpreter = rawget(_G, "jit") and "luajit" or "lua"
+        local child = assert(io.popen(interpreter .. " -", "w"))
+        child:write(string.format(
+            [[
+package.path = %q
+local dp = require("duckpanel")
+local c = dp.init("abc", { storage = dp.io_storage(%q), clock = { now_ms = function() return 1 end } })
+c:track("saved")
+dp.wrap(function() os.exit(0) end)()
+error("exit returned")
+]],
+            package.path,
+            dir
+        ))
+        local ok = child:close()
+        local storage = dp.io_storage(dir)
+        local c = dp.new("abc", o)
+        local saved = (storage.read(c.file) or "") .. (storage.read(c.journal) or "")
+        storage.remove(c.file)
+        storage.remove(c.journal)
+        assert(os.remove(dir))
+        assert(ok)
+        assert.matches("saved", saved)
+        assert.is_nil(saved:find("$error", 1, true))
+    end)
     it("keeps distinct app sites and rethrows wrapped values", function()
+        local seen = {}
+        o.before_send = function(p)
+            seen[#seen + 1] = p["$mechanism"]
+            return p
+        end
         local c = dp.init("abc", o)
         c:capture_error("a")
         dp.capture_error("a")
@@ -178,9 +217,11 @@ describe("manual errors", function()
         assert.equal(a.file, b.file)
         assert.are_not.equal(a.line, b.line)
         local token = {}
+        local line
         local f = dp.wrap(function(x)
             if x then
-                error(x)
+                line = debug.getinfo(1, "l").currentline + 1
+                error(x, 0)
             end
             return 1, nil, 3
         end)
@@ -192,5 +233,27 @@ describe("manual errors", function()
         assert.is_false(p["$handled"])
         assert.is_false(p["$fatal"])
         assert.matches("errors_spec.lua", p["$frames"][1].file)
+        assert.is_true(p["$frames"][1].in_app)
+        assert.equal(line, p["$frames"][1].line)
+        for _, frame in ipairs(p["$frames"]) do
+            assert.is_nil(frame.column)
+        end
+        assert.equal("exception", c.state.queue[1].props["$mechanism"])
+        assert.equal("exception", p["$mechanism"])
+        assert.same({ "exception", "exception", "exception" }, seen)
+    end)
+    it("rethrows interrupts without reporting them", function()
+        local sdk = dofile("duckpanel/init.lua")
+        local c = sdk.init("abc", o)
+        local count = c.count
+        local fail = sdk.wrap(function(message)
+            error(message, 0)
+        end)
+        for _, message in ipairs({ "interrupted!", "x.lua:3: interrupted!" }) do
+            assert.same({ false, message }, { pcall(fail, message) })
+            assert.equal(count, c.count)
+        end
+        assert.same({ false, "game interrupted!" }, { pcall(fail, "game interrupted!") })
+        assert.equal(count + 1, c.count)
     end)
 end)
