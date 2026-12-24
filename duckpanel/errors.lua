@@ -9,6 +9,29 @@ local function cut(s, n)
     return s:sub(1, n)
 end
 
+local function frame_file(file)
+    local scheme = file:match("^(%a+):")
+    scheme = scheme and scheme:lower()
+    if scheme == "http" or scheme == "https" then
+        return file
+    end
+    local path = file:match("^[^?#]*"):gsub("\\", "/")
+    local last = path:match("([^/]+)$")
+    if not last or last == ".." then
+        return nil
+    end
+    if
+        scheme == "file"
+        or path:sub(1, 3) == "..."
+        or path:match("^/")
+        or path:match("^%a:/")
+        or ("/" .. path):find("/../", 1, true)
+    then
+        return "/" .. last
+    end
+    return file
+end
+
 local function frames(trace)
     local result = json.array()
     for row in trace:gmatch("[^\r\n]+") do
@@ -19,8 +42,9 @@ local function frames(trace)
             if app or #result > 0 then
                 local name = desc:match("'([^']+)'") or desc:gsub("^in ", "")
                 local number = tonumber(line)
+                file = frame_file(file)
                 table.insert(result, {
-                    file = cut(file, 1024),
+                    file = file and cut(file, 1024),
                     line = number >= 1 and number or nil,
                     ["function"] = cut(name, 1024),
                     in_app = app,

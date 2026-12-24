@@ -183,6 +183,9 @@ client:track("preview", { level = 3 }, { ttl = { days = 2 } })
 
 Capture failures manually. Include only context you intend to send.
 
+Unlike 0.1.0, stack frames replace an absolute script path with `/` and
+the file name.
+
 ```lua
 local ok, err = pcall(load_level, 3)
 if not ok then

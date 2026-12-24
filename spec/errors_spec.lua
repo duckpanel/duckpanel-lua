@@ -221,6 +221,42 @@ describe("manual errors", function()
         assert.is_true(#json.encode(last(c)) <= 65536)
         assert.is_nil(last(c)["$context"])
     end)
+    it("shortens disk paths after deciding in_app", function()
+        local c = dp.new("abc", o)
+        local function frame(file)
+            c:capture_error(file, file .. ":1: in main chunk\n/app/duckpanel/init.lua:2: in main chunk")
+            return last(c)["$frames"][1]
+        end
+        assert.equal("/main.lua", frame("/app/main.lua").file)
+        assert.equal("/main.lua", frame(".../x/y/main.lua").file)
+        local sdk = last(c)["$frames"][2]
+        assert.is_false(sdk.in_app)
+        assert.equal("/init.lua", sdk.file)
+        assert.equal("/main", frame([[C:\app\main]]).file)
+        assert.equal("/main", frame("C:/app/main").file)
+        assert.equal("/main", frame([[\\server\share\main]]).file)
+        assert.equal("/main", frame("file:///app/main?q=/x#y").file)
+        assert.equal("/main", frame("../app/main").file)
+        assert.equal("/main", frame([[game\..\main]]).file)
+        assert.is_nil(frame("/app/").file)
+        assert.is_nil(frame([[C:\app\]]).file)
+    end)
+
+    it("preserves relative files, script URLs and chunk names", function()
+        local c = dp.new("abc", o)
+        for _, file in ipairs({
+            "main.lua",
+            "game/main.lua",
+            "http://example.test/main?q",
+            "https://example.test/main#x",
+            '[string "..."]',
+            "[C]",
+        }) do
+            c:capture_error(file, file .. ":1: in main chunk")
+            assert.equal(file, last(c)["$frames"][1].file)
+        end
+    end)
+
     it("keeps frames with unknown lines", function()
         local c = dp.new("abc", o)
         c:capture_error("bad", "app.lua:0: in function 'f'")
