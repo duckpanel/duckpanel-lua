@@ -32,6 +32,17 @@ local function frame_file(file)
     return file
 end
 
+local function message(err)
+    if type(err) ~= "string" then
+        return tostring(err)
+    end
+    return (
+        err:gsub("^([^\r\n]-)(:%d+: )", function(file, position)
+            return (frame_file(file) or "?") .. position
+        end)
+    )
+end
+
 local function frames(trace)
     local result = json.array()
     for row in trace:gmatch("[^\r\n]+") do
@@ -41,6 +52,10 @@ local function frames(trace)
             local app = not path:find("/duckpanel/", 1, true)
             if app or #result > 0 then
                 local name = desc:match("'([^']+)'") or desc:gsub("^in ", "")
+                local source, position = desc:match("^in function <(.+)(:%d+>)$")
+                if source then
+                    name = "function <" .. (frame_file(source) or "?") .. position
+                end
                 local number = tonumber(line)
                 file = frame_file(file)
                 table.insert(result, {
@@ -220,7 +235,7 @@ function M.report(c, err, context, trace)
     end
     local p = {
         ["$error_type"] = "Error",
-        ["$error_message"] = tostring(err),
+        ["$error_message"] = message(err),
         ["$screen_name"] = c.screen_name,
         ["$mechanism"] = "exception",
         ["$handled"] = handled,

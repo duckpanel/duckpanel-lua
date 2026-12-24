@@ -257,6 +257,56 @@ describe("manual errors", function()
         end
     end)
 
+    it("shortens a real runtime position before the hook and keeps the hook edit", function()
+        local seen
+        o.before_send = function(p)
+            seen = p["$error_message"]
+            p["$error_message"] = "/custom/script.lua:2: edited"
+            return p
+        end
+        local c = dp.new("abc", o)
+        local chunk = assert((loadstring or load)('error("boom /app/data")', "@/app/main.lua"))
+        local ok, err = pcall(chunk)
+        assert.is_false(ok)
+        c:capture_error(err)
+        assert.equal("/main.lua:1: boom /app/data", seen)
+        assert.equal("/custom/script.lua:2: edited", last(c)["$error_message"])
+    end)
+
+    it("shortens anonymous function locations", function()
+        local c = dp.new("abc", o)
+        local function name(file)
+            c:capture_error("boom", "main.lua:3: in function <" .. file .. ":12>")
+            return last(c)["$frames"][1]["function"]
+        end
+        assert.equal("function </main.lua:12>", name("...tail/app/main.lua"))
+        assert.equal("function </main.lua:12>", name("/app/main.lua"))
+        assert.equal("function <?:12>", name("/app/"))
+    end)
+
+    it("only shortens a leading string position", function()
+        local c = dp.new("abc", o)
+        local function message(err)
+            c:capture_error(err)
+            return last(c)["$error_message"]
+        end
+        assert.equal("/main.lua:3: boom", message([[C:\app\main.lua:3: boom]]))
+        assert.equal("/main.lua:3: boom", message("...tail/app/main.lua:3: boom"))
+        for _, value in ipairs({
+            "boom",
+            "failed at /app/main.lua:3: boom",
+            "app/main.lua:3: boom",
+            '[string "..."]:1: boom',
+            setmetatable({}, {
+                __tostring = function()
+                    return "/app/main.lua:3: boom"
+                end,
+            }),
+        }) do
+            assert.equal(tostring(value), message(value))
+        end
+    end)
+
     it("keeps frames with unknown lines", function()
         local c = dp.new("abc", o)
         c:capture_error("bad", "app.lua:0: in function 'f'")

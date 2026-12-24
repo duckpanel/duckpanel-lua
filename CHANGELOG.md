@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Unlike 0.1.0, stack frames replace an absolute script path with `/` and
-  the file name.
+- Unlike 0.1.0, the SDK replaces absolute script paths with `/` and the file
+  name in stack frames, anonymous function names and the source locations
+  at the start of error messages.
 - Report native frames and the modules they use from Defold’s crash record.
 - Read the screen at the time of the crash from Defold crash user field 31.
 - Limit `$modules` in error reports to 50 entries and 16 KiB.

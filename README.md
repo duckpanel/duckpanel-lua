@@ -183,8 +183,9 @@ client:track("preview", { level = 3 }, { ttl = { days = 2 } })
 
 Capture failures manually. Include only context you intend to send.
 
-Unlike 0.1.0, stack frames replace an absolute script path with `/` and
-the file name.
+Unlike 0.1.0, the SDK replaces absolute script paths with `/` and the file
+name in stack frames, anonymous function names and the source locations
+at the start of error messages.
 
 ```lua
 local ok, err = pcall(load_level, 3)
