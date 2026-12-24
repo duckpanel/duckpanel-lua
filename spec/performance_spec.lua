@@ -68,6 +68,63 @@ describe("performance events", function()
         assert.equals(0, c.count)
     end)
 
+    it("filters SDK calls before naming and honors renames and drops", function()
+        options.endpoint = "https://api.example.com/"
+        local seen = {}
+        options.network_name = function(url, method, name)
+            table.insert(seen, { url, method, name })
+            if method == "POST" then
+                return "renamed"
+            end
+        end
+        local c = dp.new("abc", options)
+        local url = "https://api.example.com/items/42"
+        c:_measure_call(options.endpoint .. "v1/batch?key=abc", "POST", 1)
+        c:_measure_call(url, "GET", 1)
+        c:_measure_call(url, "POST", 1, 500)
+        mono = 60000
+        c:update()
+        assert.same({ { url, "GET", "api.example.com/items/*" }, { url, "POST", "api.example.com/items/*" } }, seen)
+        assert.equals(1, #c.state.queue)
+        local props = c.state.queue[1].props
+        assert.equals("renamed", props["$endpoint"])
+        assert.equals(1, props["$failed"])
+        assert.equals(0, #warnings)
+    end)
+
+    it("warns and keeps the default on invalid naming options, results or errors", function()
+        for _, hook in ipairs({
+            true,
+            function()
+                return 42
+            end,
+            function()
+                error("failed")
+            end,
+        }) do
+            options.network_name = hook
+            local count = #warnings
+            local c = dp.new("abc", options)
+            assert.equals(count + (hook == true and 1 or 0), #warnings)
+            c:_measure_call("https://example.com", "GET", 1)
+            mono = mono + 60000
+            c:update()
+            assert.equals(count + 1, #warnings)
+            assert.equals("example.com/", c.state.queue[1].props["$endpoint"])
+        end
+    end)
+
+    it("warns and drops invalid URLs and methods", function()
+        local c = dp.new("abc", options)
+        c:_measure_call("bad", "GET", 1)
+        c:_measure_call("https://example.com", "", 1)
+        c:_measure_call("https://example.com", 42, 1)
+        mono = 60000
+        c:update()
+        assert.equals(3, #warnings)
+        assert.equals(0, #c.state.queue)
+    end)
+
     it("excludes calls with non-number statuses from network stats", function()
         local c = dp.new("abc", options)
         c:_record_call("e", "GET", 10, "200")

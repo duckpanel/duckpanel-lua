@@ -2,7 +2,7 @@ local sdk = require("duckpanel")
 
 local hello = [[
 {"hello":{"sdk":"%s","version":"%s","contract":"1.3",
-"capabilities":["storage","exceptions","instances","await_flush","sync_storage"],
+"capabilities":["storage","exceptions","instances","await_flush","sync_storage","network"],
 "skips":{
 "C-PLAT-1":"Plain Lua has no device metadata API.",
 "C-PLAT-5":"Plain Lua has no project version unless supplied by the host.",
@@ -86,6 +86,16 @@ local function execute(c)
     local cmd = c.cmd
     if cmd == "init" then
         local o = c.options or {}
+        if o.network_name == "test" then
+            o.network_name = function(url, _, name)
+                if url:find("/drop/", 1, true) then
+                    return nil
+                elseif url:find("/rename/", 1, true) then
+                    return "renamed"
+                end
+                return name
+            end
+        end
         o.storage = sdk.io_storage(os.getenv("DUCKPANEL_CONFORMANCE_STATE_DIR"))
         o.clock = {
             now_ms = function()
@@ -97,6 +107,12 @@ local function execute(c)
         }
         o.transport = { send = send }
         client = sdk.init(c.key, o)
+    elseif cmd == "endpoint_name" then
+        return sdk.endpoint_name(c.url)
+    elseif cmd == "perf_calls" then
+        for _, call in ipairs(c.calls) do
+            client:_measure_call(call.url, call.method, call.duration_ms, call.status)
+        end
     elseif cmd == "endpoint" then
         return sdk.resolve_endpoint(c.endpoint)
     elseif cmd == "track" then

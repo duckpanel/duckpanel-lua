@@ -202,3 +202,35 @@ it("recognizes numeric, UUID, hex and token identifiers", function()
         assert.is_false(wire.id_like(s))
     end
 end)
+
+describe("endpoint names before init", function()
+    local name = require("duckpanel").endpoint_name
+
+    it("normalizes authorities and routes", function()
+        local cases = {
+            ["https://api.example.com/users/8841/orders"] = "api.example.com/users/*/orders",
+            ["https://API.Example.com/v1/users"] = "api.example.com/v1/users",
+            ["https://api.example.com:443/a"] = "api.example.com/a",
+            ["http://localhost:8080/items/42?x=1#f"] = "localhost:8080/items/*",
+            ["http://localhost:80/items"] = "localhost/items",
+            ["https://u:p@api.example.com/x"] = "api.example.com/x",
+            ["https://api.example.com/orders/3f2a9c1e-8b7d-4c6a-9e5f-1a2b3c4d5e6f"] = "api.example.com/orders/*",
+            ["https://api.example.com/commits/9fceb02d0ae598e95dc970b74767f19372d61af8"] = "api.example.com/commits/*",
+            ["https://api.example.com/files/deadbeefcafe"] = "api.example.com/files/deadbeefcafe",
+            ["https://api.example.com/tokens/abcDEF123456ghiJKL"] = "api.example.com/tokens/*",
+            ["https://api.example.com/v2/report-2024"] = "api.example.com/v2/report-2024",
+            ["https://api.example.com"] = "api.example.com/",
+            ["https://api.example.com/search?q=1"] = "api.example.com/search",
+            ["http://[::1]:8080/a/1"] = "[::1]:8080/a/*",
+        }
+        for url, expected in pairs(cases) do
+            assert.equals(expected, name(url))
+        end
+    end)
+
+    it("requires a URL with a host", function()
+        for _, url in ipairs({ "not a url", 42, "https://", "https://:80/a" }) do
+            assert.is_nil(name(url))
+        end
+    end)
+end)

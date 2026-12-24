@@ -123,6 +123,27 @@ local function valid_base(value)
     return host:match("^[%w._~%%!$&'()*+,;=%-]+$")
 end
 
+function M.endpoint_name(url)
+    if type(url) ~= "string" then
+        return nil
+    end
+    local scheme, authority, rest = url:match("^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]+)(.*)$")
+    if not scheme then
+        return nil
+    end
+    local host = authority:lower():gsub("^.*@", "")
+    if not valid_base("http://" .. host) then
+        return nil
+    end
+    scheme = scheme:lower()
+    if scheme == "http" then
+        host = host:gsub(":80$", "")
+    elseif scheme == "https" then
+        host = host:gsub(":443$", "")
+    end
+    return host .. M.route_name(rest)
+end
+
 function M.resolve_endpoint(value, warn)
     if value == nil or value == json.null or (type(value) == "string" and value:match("^%s*$")) then
         return M.DEFAULT_ENDPOINT

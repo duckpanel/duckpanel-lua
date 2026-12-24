@@ -10,6 +10,14 @@ function M.route_name(path)
     end
     pcall(print, "duckpanel: route_name failed")
 end
+local endpoint_name = require("duckpanel.wire").endpoint_name
+function M.endpoint_name(url)
+    local ok, name = pcall(endpoint_name, url)
+    if ok then
+        return name
+    end
+    pcall(print, "duckpanel: endpoint_name failed")
+end
 local default
 function M.init(key, options)
     if default then

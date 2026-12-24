@@ -289,6 +289,35 @@ function methods._record_frame(c, ms)
     record(c, "frames", ms, c.screen_name or "unknown")
 end
 
+function methods._measure_call(c, url, method, ms, status)
+    if not methods._measures(c, "network") then
+        return
+    end
+    local name = wire.endpoint_name(url)
+    if not name then
+        c.warn("invalid network URL")
+        return
+    end
+    if name:sub(1, #c.network_prefix) == c.network_prefix then
+        return
+    end
+    if type(method) ~= "string" or method == "" then
+        c.warn("invalid network method")
+        return
+    end
+    if c.network_name then
+        local ok, result = pcall(c.network_name, url, method, name)
+        if ok and result == nil then
+            return
+        elseif ok and type(result) == "string" then
+            name = result
+        else
+            c.warn("network_name failed or returned an invalid name")
+        end
+    end
+    methods._record_call(c, name, method, ms, status)
+end
+
 function methods._record_call(c, endpoint, method, ms, status)
     record(c, "network", ms, endpoint, method, status)
 end
@@ -513,6 +542,12 @@ for name, fn in pairs(methods) do
 end
 
 local function configure(c, key, o, endpoint)
+    c.network_prefix = wire.endpoint_name(endpoint .. "/v1/")
+    if type(o.network_name) == "function" then
+        c.network_name = o.network_name
+    elseif o.network_name ~= nil then
+        c.warn("network_name must be a function")
+    end
     c.url = wire.url(endpoint, key)
     local function setting(name, default, low, high, fractional)
         local n = o[name]
