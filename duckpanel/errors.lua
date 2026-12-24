@@ -77,6 +77,49 @@ local function admit(limiter, p, now)
     return true
 end
 
+local function natives(p)
+    local function address(value)
+        return type(value) == "string" and #value <= 18 and value:match("^0x[0-9a-f]+$")
+    end
+
+    local old = p["$modules"]
+    if type(old) ~= "table" or json.is_object(old) then
+        old = {}
+    end
+    local stack, modules, indices = json.array(), json.array(), {}
+    local size = 2
+    for _, f in ipairs(p["$frames"]) do
+        if f.kind ~= "native" then
+            table.insert(stack, f)
+        elseif address(f.addr) then
+            local i = f.module
+            if type(i) == "number" and i >= 0 and i < #old and i % 1 == 0 then
+                local m = old[i + 1]
+                if
+                    not indices[i]
+                    and #modules < 50
+                    and json.is_object(m)
+                    and type(m.name) == "string"
+                    and address(m.base)
+                then
+                    local entry = { name = cut(m.name, 400), base = m.base }
+                    local bytes = #json.encode(entry)
+                    local total = size + bytes + (#modules > 0 and 1 or 0)
+                    if bytes <= 512 and total <= 16384 then
+                        indices[i], size = #modules, total
+                        table.insert(modules, entry)
+                    end
+                end
+                if indices[i] then
+                    f.module = indices[i]
+                    table.insert(stack, f)
+                end
+            end
+        end
+    end
+    p["$frames"], p["$modules"] = stack, #modules > 0 and modules or nil
+end
+
 local function normalize(p, edited)
     for _, key in ipairs({ "$error_type", "$release", "$debug_id", "$update_id", "$environment" }) do
         if p[key] then
@@ -85,7 +128,7 @@ local function normalize(p, edited)
     end
     p["$error_message"] = cut(p["$error_message"], 8192)
     if not edited then
-        return
+        return natives(p)
     end
     local stack, trail = json.array(), json.array()
     for _, f in ipairs(p["$frames"] or {}) do
@@ -115,6 +158,7 @@ local function normalize(p, edited)
     if not json.is_object(p["$context"]) then
         p["$context"] = nil
     end
+    natives(p)
 end
 
 -- Remove oldest crumbs, then deepest frames. Account for the comma when an element remains.
@@ -130,6 +174,7 @@ local function fit(p)
     if size > 65536 then
         p["$context"] = nil
     end
+    natives(p)
     assert(#json.encode(p) <= 65536)
     return p
 end

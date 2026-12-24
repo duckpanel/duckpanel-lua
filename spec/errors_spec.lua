@@ -308,4 +308,125 @@ error("exit returned")
         assert.same({ false, "game interrupted!" }, { pcall(fail, "game interrupted!") })
         assert.equal(count + 1, c.count)
     end)
+
+    describe("native frames", function()
+        local function native(index, addr)
+            return { kind = "native", module = index, addr = addr or "0xffffffffffffffff" }
+        end
+        local function capture(stack, modules)
+            o.before_send = function(p)
+                p["$frames"], p["$modules"] = stack, modules
+                return p
+            end
+            local c = dp.new("abc", o)
+            c:capture_error("crash")
+            local encoded = json.encode(last(c))
+            assert.is_true(#encoded <= 65536)
+            local p = json.decode(encoded)
+            local frames, list = p["$frames"], p["$modules"]
+            assert.matches("^%[", json.encode(frames))
+            assert.is_true(#frames <= 100)
+            if list then
+                assert.matches("^%[", json.encode(list))
+                assert.is_true(#list <= 50 and #json.encode(list) <= 16384)
+                for _, m in ipairs(list) do
+                    assert.is_true(#json.encode(m) <= 512)
+                    assert.matches("^0x[0-9a-f]+$", m.base)
+                    assert.is_true(#m.base <= 18)
+                end
+            end
+            local used = 0
+            for _, f in ipairs(frames) do
+                if f.kind == "native" then
+                    assert.matches("^0x[0-9a-f]+$", f.addr)
+                    assert.is_true(#f.addr <= 18)
+                    assert.is_true(f.module % 1 == 0 and f.module >= 0 and f.module < #list and f.module <= used)
+                    if f.module == used then
+                        used = used + 1
+                    end
+                end
+            end
+            assert.equal(used, list and #list or 0)
+            return frames, list
+        end
+        local game = { name = "game", base = "0x1" }
+        local text = { kind = "text", file = "game.lua" }
+        it("remaps by first use and strips extra module fields", function()
+            local frames, list = capture({ native(2), text, native(0), native(2) }, {
+                game,
+                { name = "unused", base = "0x2" },
+                { name = "lib", base = "0x3", debug_id = "id", path = "private" },
+            })
+            assert.same({ native(0), text, native(1), native(0) }, frames)
+            assert.same({ { name = "lib", base = "0x3" }, game }, list)
+        end)
+        it("drops invalid addresses and indices", function()
+            local frames, list = capture({
+                native(0, "0X1"),
+                native(0, "0x"),
+                native(0, "0x123456789abcdef01"),
+                native(0, 1),
+                native(),
+                native(1),
+                native(-1),
+                native(0.5),
+                native("0"),
+            }, { game })
+            assert.equal(0, #frames)
+            assert.is_nil(list)
+        end)
+        it("drops frames with malformed modules", function()
+            local frames, list = capture(
+                { native(0), native(1), native(2), native(3) },
+                { { name = 1, base = "0x1" }, { name = "lib" }, { name = "lib", base = "0xA" }, 42 }
+            )
+            assert.equal(0, #frames)
+            assert.is_nil(list)
+        end)
+        it("preserves text without a usable module array or native frames", function()
+            local plain = { line = 1 }
+            local frames, list = capture({ plain, native(0), text }, game)
+            assert.same({ plain, text }, frames)
+            assert.is_nil(list)
+            frames, list = capture({ plain, text }, { game })
+            assert.same({ plain, text }, frames)
+            assert.is_nil(list)
+        end)
+        local function many(prefix)
+            local stack, modules = {}, {}
+            for i = 1, 60 do
+                stack[i] = native(i - 1)
+                modules[i] = { name = prefix .. i, base = string.format("0x%x", i) }
+            end
+            return stack, modules
+        end
+        it("limits distinct modules but keeps later references", function()
+            local stack, modules = many("lib")
+            stack[61] = native(0)
+            local frames, list = capture(stack, modules)
+            assert.equal(50, #list)
+            assert.equal(51, #frames)
+            assert.equal(0, frames[51].module)
+        end)
+        it("cuts UTF-8 names and bounds encoded entries and the list", function()
+            local name = string.rep("a", 399)
+            local stack, modules = many(name .. "é")
+            modules[1].name = string.rep('"', 400)
+            modules[2].name = name .. "bc"
+            local frames, list = capture(stack, modules)
+            assert.equal(name .. "b", list[1].name)
+            assert.equal(name, list[2].name)
+            assert.is_true(#list < 50 and #list == #frames)
+        end)
+        it("removes modules orphaned when deep frames are trimmed", function()
+            local stack, modules = many("lib")
+            for _, f in ipairs(stack) do
+                f["function"] = string.rep("x", 1024)
+                f.file = string.rep("y", 1024)
+            end
+            local frames, list = capture(stack, modules)
+            assert.is_true(#frames > 0 and #frames < 50)
+            assert.equal(#frames, #list)
+        end)
+    end)
 end)
