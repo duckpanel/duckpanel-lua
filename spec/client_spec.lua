@@ -49,6 +49,35 @@ describe("delivery", function()
             },
         }
     end)
+    it("refuses SDK event names in track and still queues ordinary events and user updates", function()
+        local c = new()
+        local q = c.state.queue
+        c:track("$error")
+        assert.equals("duckpanel: $error is reserved for error capture", warnings[1])
+        for i, name in ipairs({
+            "$timing",
+            "$app_start",
+            "$screen_load",
+            "$web_vitals",
+            "$hang",
+            "$frame_stats",
+            "$network_stats",
+        }) do
+            c:track(name)
+            assert.equals("duckpanel: " .. name .. " is the SDK's own event name, ignored", warnings[i + 1])
+        end
+        assert.equals(8, #warnings)
+        assert.equals(0, #q)
+        c:track("valid")
+        c:identify("one")
+        c:set_user_properties({ a = 1 })
+        c:set_once({ b = 2 })
+        c:increment("x")
+        assert.equals(5, #q)
+        for i, name in ipairs({ "valid", "$identify", "$set", "$set_once", "$add" }) do
+            assert.equals(name, q[i].event)
+        end
+    end)
     it("resolves contract endpoints without sending", function()
         local resolve = dp.resolve_endpoint
         local hosted = "https://ingest.duckpanel.io"

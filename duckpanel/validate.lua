@@ -1,5 +1,16 @@
 local json = require("duckpanel.json")
 local M = {}
+local sdk_event = " is the SDK's own event name, ignored"
+local reserved = {
+    ["$error"] = " is reserved for error capture",
+    ["$timing"] = sdk_event,
+    ["$app_start"] = sdk_event,
+    ["$screen_load"] = sdk_event,
+    ["$web_vitals"] = sdk_event,
+    ["$hang"] = sdk_event,
+    ["$frame_stats"] = sdk_event,
+    ["$network_stats"] = sdk_event,
+}
 
 -- Returns the reason to reject a track call, or nil for a valid merged event.
 function M.event(name, props)
@@ -7,8 +18,8 @@ function M.event(name, props)
     if not length or length < 1 or length > 255 then
         return "event name must contain 1 to 255 characters"
     end
-    if name == "$error" then
-        return "$error is reserved for error capture"
+    if reserved[name] then
+        return name .. reserved[name]
     end
     if not json.is_object(props) then
         return "properties must be an object"
