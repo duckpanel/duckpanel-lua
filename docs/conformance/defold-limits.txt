@@ -1,4 +1,4 @@
-Defold layer — declared platform limits for contract 1.2
+Defold layer — declared platform limits for contract 1.3
 The core adapter run is reported separately in contract-1.3.txt.
 
 SKIP C-PLAT-9 (MUST) — Defold HTML5 exposes no pagehide or visibilitychange

@@ -247,6 +247,10 @@ local function record(c, kind, ms, name, method, status)
     end
     local call = kind == "network"
     if call then
+        if status ~= nil and type(status) ~= "number" then
+            c.warn("invalid network status")
+            return
+        end
         method = method:upper()
     end
     local w = c.window
@@ -342,6 +346,10 @@ function methods.time_end(c, name, props)
     end
     c.timers[name], c.timer_count = nil, c.timer_count - 1
     local duration = wire.round(c.monotonic_ms() - start)
+    if duration < 0 then
+        c.warn("negative timing duration")
+        return
+    end
     if duration > 86400000 then
         c.warn("timing exceeds one day")
         return

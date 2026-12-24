@@ -59,6 +59,29 @@ describe("performance events", function()
         assert.equals(0, #warnings)
     end)
 
+    it("drops timings when the monotonic clock moves backwards", function()
+        local c = dp.new("abc", options)
+        c:time("a")
+        mono = mono - 5
+        c:time_end("a")
+        assert.equals(1, #warnings)
+        assert.equals(0, c.count)
+    end)
+
+    it("excludes calls with non-number statuses from network stats", function()
+        local c = dp.new("abc", options)
+        c:_record_call("e", "GET", 10, "200")
+        assert.equals(1, #warnings)
+        c:_record_call("e", "GET", 10, 200)
+        mono = 60000
+        c:update()
+        assert.equals(1, #c.state.queue)
+        local event = c.state.queue[1]
+        assert.equals("$network_stats", event.event)
+        assert.equals(1, event.props["$buckets"][1])
+        assert.equals(0, event.props["$failed"])
+    end)
+
     it("warns on missing timers and restarts duplicates", function()
         local c = dp.new("abc", options)
         c:time_end("missing")
