@@ -77,6 +77,13 @@ describe("performance events", function()
         assert.equals(0, #warnings)
     end)
 
+    it("records hangs even at sample rate zero", function()
+        options.performance_sample_rate = 0
+        local c = dp.new("abc", options)
+        c:_record_hang(600)
+        assert.equals("$hang", c.state.queue[1].event)
+    end)
+
     it("spaces hangs by ten monotonic seconds", function()
         local c = dp.new("abc", options)
         c:screen("Feed")

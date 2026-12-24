@@ -1,8 +1,10 @@
+local clock = require("duckpanel_defold.clock")
 local hooks = require("duckpanel_defold.hooks")
 local core = require("duckpanel.init")
 local services = require("duckpanel_defold.services")
 local storage = require("duckpanel.storage")
-local M = { track = core.track, flush = core.flush, update = core.update, final = core.close }
+local M = setmetatable({ final = core.close }, { __index = core })
+local active, frames, resumed
 local platforms = {
     Darwin = "macos",
     MacOS = "macos",
@@ -32,11 +34,16 @@ function M.init(key, options)
     if o.app_version == "" then
         o.app_version = nil
     end
-    o.clock = services.clock
+    local wall = socket and socket.gettime
+    local client
+    local timer = clock.new(sys.get_config_number("engine.max_time_step", 0.5), wall, function(message)
+        client.warn(message)
+    end)
+    o.clock = { now_ms = services.clock.now_ms, monotonic_ms = timer.now }
     o.transport = services.transport
     o.storage = services.storage(o.platform == "web")
     -- Core's default random source seeds math.random from the supplied clock.
-    local client = core.init(key, o)
+    client = core.init(key, o)
     if o.platform == "web" then
         o.storage.append = function()
             storage.save(client)
@@ -48,9 +55,29 @@ function M.init(key, options)
         client.auto["$screen"] = ("%dx%d"):format(width, height)
     end
     if client.error_options == o then
-        hooks.install(client, o)
+        active, frames, resumed = client, timer, false
+        if not wall then
+            client.warn("socket unavailable, using frame dt only")
+        end
+        hooks.install(client, o, function()
+            resumed = true
+        end)
     end
     return client
+end
+
+function M.update(dt)
+    if active then
+        local ok, ms = pcall(frames.step, dt, resumed)
+        resumed = false
+        if not ok then
+            active.warn("frame clock failed")
+        elseif ms then
+            active:_record_frame(ms)
+            active:_record_hang(ms)
+        end
+    end
+    return core.update()
 end
 
 return M

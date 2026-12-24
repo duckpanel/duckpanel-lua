@@ -104,6 +104,17 @@ try {
     assert.deepEqual(fallback.$context.backtrace, ["0x123"])
     assert.equal(fallback.$frames[0].file, "play.script")
     console.log("PASS focus, iconify, update, final, previous crash and chained script errors")
+
+    const before = requests.length
+    await run("measure", "1.0")
+    const events = requests.slice(before).flatMap(r => r.body.events)
+    const hangs = events.filter(e => e.event === "$hang")
+    assert.equal(hangs.length, 1)
+    const duration = hangs[0].props.$duration_ms
+    assert.ok(duration >= 1200 && duration < 10000)
+    assert.ok(events.some(e => e.event === "$timing" && e.props.$name === "stall" && e.props.$duration_ms >= 1200))
+    assert.ok(events.some(e => e.event === "$frame_stats" && e.props.$buckets.reduce((a, b) => a + b, 0) >= 5))
+    console.log("PASS stall timing, hang and frame stats")
 } finally {
     server.close()
 }

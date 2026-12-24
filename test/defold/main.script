@@ -35,6 +35,7 @@ function init(self)
             end
         end
         local client = sdk.init(sys.get_config_string("duckpanel_test.key"), {
+            hang_threshold_ms = mode == "measure" and 600 or nil,
             capture_errors = mode == "hooks",
             window_listener = function(instance, event, data)
                 assert(instance == self and data.marker)
@@ -60,6 +61,11 @@ function init(self)
             assert(self.released == 7)
             sdk.final()
             self.finished = true
+            return
+        end
+        if mode == "measure" then
+            self.frame = 0
+            sdk.time("stall")
             return
         end
         if mode == "save" then
@@ -94,6 +100,19 @@ function init(self)
 end
 
 function update(self, dt)
+    if self.frame then
+        self.frame = self.frame + 1
+        sdk.update(dt)
+        if self.frame == 5 then
+            local start = socket.gettime()
+            while socket.gettime() - start < 1.2 do end
+        elseif self.frame == 8 then
+            sdk.time_end("stall")
+            sdk.final()
+            sys.exit(0)
+        end
+        return
+    end
     if self.chained then
         self.step = (self.step or 0) + 1
         if self.step == 1 then
@@ -102,7 +121,7 @@ function update(self, dt)
             error("script failure")
         end
         self.client.last_build = self.client.now() - self.client.interval
-        sdk.update()
+        sdk.update(dt)
         sdk.track("quit")
         sdk.final()
         sys.exit(self.chained == 2 and 0 or 1)

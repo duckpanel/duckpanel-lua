@@ -39,7 +39,7 @@ return {
     transport = { send = send },
     clock = {
         now_ms = function()
-            return socket.gettime() * 1000
+            return (socket and socket.gettime and socket.gettime() or os.time()) * 1000
         end,
     },
     storage = save_folder,

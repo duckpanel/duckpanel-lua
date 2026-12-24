@@ -39,11 +39,13 @@ local function report_crash(client, api, handle)
     options.before_send = previous
 end
 
-function M.install(client, options)
+function M.install(client, options, resume)
     if window and window.set_listener then
         window.set_listener(function(self, event, data)
             if event == window.WINDOW_EVENT_FOCUS_LOST or event == window.WINDOW_EVENT_ICONFIED then
                 client:close()
+            elseif event == window.WINDOW_EVENT_FOCUS_GAINED or event == window.WINDOW_EVENT_DEICONIFIED then
+                resume()
             end
             if options.window_listener then
                 options.window_listener(self, event, data)
