@@ -132,12 +132,25 @@ function methods.screen(c, name)
     end
 end
 
+local function event_session(c, now)
+    if now - c.last_event > 1800000 then
+        return c.uuid()
+    end
+    return c.session
+end
+
+local function submit(c, event)
+    queue.push(c, event)
+    storage.append(c, event)
+    if queue.size(c) >= c.flush_at then
+        build(c, false)
+        pump(c)
+    end
+end
+
 local function enqueue(c, name, caller, opts, report)
     local now = c.now()
-    local session = c.session
-    if now - c.last_event > 1800000 then
-        session = c.uuid()
-    end
+    local session = event_session(c, now)
     local props
     if report then
         props = errors.props(c, report, session, now)
@@ -166,13 +179,97 @@ local function enqueue(c, name, caller, opts, report)
     end
     c.session, c.last_event = session, now
     add_crumb(c, crumb)
-    queue.push(c, event)
-    storage.append(c, event)
-    if queue.size(c) >= c.flush_at then
-        build(c, false)
-        pump(c)
-    end
+    submit(c, event)
 end
+
+local perf_keys = { "$platform", "$os", "$os_version", "$app_version", "$device_model" }
+local function perf(c, name, fields, caller, summary)
+    if c.out then
+        return
+    end
+    local props = json.object()
+    for _, key in ipairs(perf_keys) do
+        props[key] = c.auto[key]
+    end
+    local now = c.now()
+    if not summary then
+        props["$session_id"] = event_session(c, now)
+    end
+    if caller ~= nil then
+        if not json.is_object(caller) then
+            c.warn("properties must be an object")
+            return
+        end
+        for key, value in pairs(caller) do
+            if type(key) == "string" and key:sub(1, 1) == "$" then
+                c.warn("timing properties cannot start with $")
+                return
+            end
+            props[key] = value
+        end
+    end
+    for key, value in pairs(fields) do
+        props[key] = value
+    end
+    local reason = validate.properties(props)
+    if reason then
+        c.warn(reason)
+        return
+    end
+    local days = ttl.for_event(c.ttl, name, nil, now, c.warn)
+    local event = wire.event(name, now, c.state.distinct_id, json.decode(json.encode(props)), days)
+    if not summary then
+        c.session, c.last_event = props["$session_id"], now
+    end
+    submit(c, event)
+end
+
+function methods.time(c, name)
+    if c.out then
+        return
+    end
+    if not c.monotonic_ms then
+        if not c.warned_clock then
+            c.warned_clock = true
+            c.warn("custom timings need clock.monotonic_ms")
+        end
+        return
+    end
+    local reason = validate.name(name)
+    if reason then
+        c.warn(reason)
+        return
+    end
+    local start = c.monotonic_ms()
+    if c.timers[name] then
+        c.warn("timer already running, restarting")
+    elseif c.timer_count >= 100 then
+        c.warn("too many running timers")
+        return
+    else
+        c.timer_count = c.timer_count + 1
+    end
+    c.timers[name] = start
+end
+
+function methods.time_end(c, name, props)
+    if c.out or not c.monotonic_ms then
+        return
+    end
+    local start = c.timers[name]
+    if not start then
+        c.warn("timer not running")
+        return
+    end
+    c.timers[name], c.timer_count = nil, c.timer_count - 1
+    local duration = wire.round(c.monotonic_ms() - start)
+    if duration > 86400000 then
+        c.warn("timing exceeds one day")
+        return
+    end
+    perf(c, "$timing", { ["$name"] = name, ["$duration_ms"] = duration }, props)
+end
+
 function methods.track(c, name, props, opts)
     if c.out then
         return
@@ -299,6 +396,7 @@ local function wipe(c)
     queue.restore(c, s)
 end
 function methods.opt_out(c)
+    c.timers, c.timer_count = {}, 0
     c.out, c.state.opted_out, c.trail = true, true, json.array()
     wipe(c)
     storage.save(c)
@@ -347,6 +445,8 @@ local function configure(c, key, o, endpoint)
     c.now = function()
         return math.floor(o.clock.now_ms())
     end
+    c.monotonic_ms = o.clock.monotonic_ms
+    c.timers, c.timer_count = {}, 0
     c.last_build = c.now()
     c.bytes = random_source(o.random, c.last_build)
     c.send = o.transport and o.transport.send

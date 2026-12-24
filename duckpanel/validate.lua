@@ -12,15 +12,25 @@ local reserved = {
     ["$network_stats"] = sdk_event,
 }
 
--- Returns the reason to reject a track call, or nil for a valid merged event.
-function M.event(name, props)
+function M.name(name)
     local length = type(name) == "string" and json.length(name)
     if not length or length < 1 or length > 255 then
         return "event name must contain 1 to 255 characters"
     end
+end
+
+function M.event(name, props)
+    local reason = M.name(name)
+    if reason then
+        return reason
+    end
     if reserved[name] then
         return name .. reserved[name]
     end
+    return M.properties(props)
+end
+
+function M.properties(props)
     if not json.is_object(props) then
         return "properties must be an object"
     end

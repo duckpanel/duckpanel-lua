@@ -1,6 +1,14 @@
 local json = require("duckpanel.json")
 local M = { DEFAULT_ENDPOINT = "https://ingest.duckpanel.io" }
 
+function M.round(x)
+    local r = math.floor(x)
+    if x - r >= 0.5 then
+        r = r + 1
+    end
+    return r
+end
+
 local hex = "[0-9A-Fa-f]"
 local four = hex:rep(4)
 local uuid = "^" .. four:rep(2) .. "-" .. (four .. "-"):rep(3) .. four:rep(3) .. "$"
