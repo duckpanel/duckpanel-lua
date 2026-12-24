@@ -65,6 +65,7 @@ function init(self)
         end
         if mode == "measure" then
             self.frame = 0
+            sdk.load_proxy(msg.url("#level"), "Level 1")
             sdk.time("stall")
             return
         end
@@ -99,6 +100,15 @@ function init(self)
     end
 end
 
+function on_message(self, message_id, message, sender)
+    sdk.on_message(message_id, message, sender)
+    if message_id == hash("proxy_loaded") then
+        msg.post(sender, "init")
+        msg.post(sender, "enable")
+        self.finish_frame = math.max(8, self.frame + 2)
+    end
+end
+
 function update(self, dt)
     if self.frame then
         self.frame = self.frame + 1
@@ -106,7 +116,7 @@ function update(self, dt)
         if self.frame == 5 then
             local start = socket.gettime()
             while socket.gettime() - start < 1.2 do end
-        elseif self.frame == 8 then
+        elseif self.frame == self.finish_frame then
             sdk.time_end("stall")
             sdk.final()
             sys.exit(0)

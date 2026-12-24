@@ -41,11 +41,16 @@ end
 
 function M.install(client, options, resume)
     if window and window.set_listener then
+        local iconified = false
         window.set_listener(function(self, event, data)
-            if event == window.WINDOW_EVENT_FOCUS_LOST or event == window.WINDOW_EVENT_ICONFIED then
+            if event == window.WINDOW_EVENT_ICONFIED or event == window.WINDOW_EVENT_ICONIFIED then
+                iconified = true
+                client:close()
+            elseif event == window.WINDOW_EVENT_FOCUS_LOST then
                 client:close()
             elseif event == window.WINDOW_EVENT_FOCUS_GAINED or event == window.WINDOW_EVENT_DEICONIFIED then
-                resume()
+                resume(iconified)
+                iconified = false
             end
             if options.window_listener then
                 options.window_listener(self, event, data)

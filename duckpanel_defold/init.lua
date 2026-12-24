@@ -1,3 +1,4 @@
+-- luacheck: globals msg hash
 local clock = require("duckpanel_defold.clock")
 local hooks = require("duckpanel_defold.hooks")
 local core = require("duckpanel.init")
@@ -5,6 +6,7 @@ local services = require("duckpanel_defold.services")
 local storage = require("duckpanel.storage")
 local M = setmetatable({ final = core.close }, { __index = core })
 local active, frames, resumed
+local cold, warm, pending
 local platforms = {
     Darwin = "macos",
     MacOS = "macos",
@@ -56,14 +58,54 @@ function M.init(key, options)
     end
     if client.error_options == o then
         active, frames, resumed = client, timer, false
+        cold, warm, pending = { start = timer.now(), steps = 2 }, nil, nil
         if not wall then
             client.warn("socket unavailable, using frame dt only")
         end
-        hooks.install(client, o, function()
+        hooks.install(client, o, function(iconified)
             resumed = true
+            if iconified then
+                warm = { start = timer.now(), steps = 2 }
+            end
         end)
     end
     return client
+end
+
+local function load_proxy(url, name)
+    msg.post(url, "async_load")
+    if active then
+        M.screen(name)
+        pending = { proxy = url, start = frames.now() }
+    end
+end
+
+function M.load_proxy(url, name)
+    if not pcall(load_proxy, url, name) and active then
+        active.warn("cannot load proxy")
+    end
+end
+
+local function on_message(id, sender)
+    if pending and not pending.steps and id == hash("proxy_loaded") then
+        local proxy = pending.proxy
+        if sender.socket == proxy.socket and sender.path == proxy.path and sender.fragment == proxy.fragment then
+            pending.steps = 2
+        end
+    end
+end
+
+function M.on_message(id, _, sender)
+    if not pcall(on_message, id, sender) and active then
+        active.warn("invalid proxy message")
+    end
+end
+
+local function finished(timing)
+    if timing and timing.steps then
+        timing.steps = timing.steps - 1
+        return timing.steps == 0
+    end
 end
 
 function M.update(dt)
@@ -75,6 +117,18 @@ function M.update(dt)
         elseif ms then
             active:_record_frame(ms)
             active:_record_hang(ms)
+        end
+        if finished(cold) then
+            active:_record_app_start(frames.now() - cold.start, "cold")
+            cold = nil
+        end
+        if finished(warm) then
+            active:_record_app_start(frames.now() - warm.start, "warm")
+            warm = nil
+        end
+        if finished(pending) then
+            active:_record_screen_load(frames.now() - pending.start)
+            pending = nil
         end
     end
     return core.update()

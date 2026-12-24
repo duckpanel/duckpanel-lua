@@ -108,6 +108,14 @@ try {
     const before = requests.length
     await run("measure", "1.0")
     const events = requests.slice(before).flatMap(r => r.body.events)
+    const starts = events.filter(e => e.event === "$app_start")
+    assert.equal(starts.length, 1)
+    assert.equal(starts[0].props.$start_kind, "cold")
+    assert.ok(starts[0].props.$duration_ms >= 0 && starts[0].props.$duration_ms < 60000)
+    const loads = events.filter(e => e.event === "$screen_load")
+    assert.equal(loads.length, 1)
+    assert.equal(loads[0].props.$screen_name, "Level 1")
+    assert.ok(loads[0].props.$duration_ms >= 0)
     const hangs = events.filter(e => e.event === "$hang")
     assert.equal(hangs.length, 1)
     const duration = hangs[0].props.$duration_ms

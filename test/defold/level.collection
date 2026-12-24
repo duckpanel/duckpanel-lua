@@ -1,0 +1,2 @@
+name: "level"
+embedded_instances { id: "level" data: "components { id: \"level\" component: \"/level.script\" }" }

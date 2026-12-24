@@ -1,2 +1,2 @@
-embedded_instances { id: "tests" data: "components { id: \"tests\" component: \"/main.script\" }" }
+embedded_instances { id: "tests" data: "components { id: \"tests\" component: \"/main.script\" } components { id: \"level\" component: \"/level.collectionproxy\" }" }
 name: "main"

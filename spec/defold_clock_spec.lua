@@ -86,6 +86,7 @@ describe("Defold without socket", function()
                     table.insert(samples, ms)
                 end,
                 _record_hang = function() end,
+                _record_app_start = function() end,
             }
         end
         local sdk = dofile("duckpanel_defold/init.lua")
