@@ -120,8 +120,7 @@ client:reset() -- on sign-out
 
 Supply a function in `clock.monotonic_ms` that returns elapsed milliseconds
 from a fixed origin and never goes backwards. Without it, the first `time`
-call warns and timings are disabled. Defold supplies no monotonic clock in
-this version.
+call warns and timings are disabled. Defold supplies this clock automatically.
 
 ```lua
 client:time("load_level")
@@ -144,11 +143,21 @@ client:screen(dp.route_name("/orders/8841?tab=items")) -- /orders/*
 
 ## Performance options
 
-This version measures nothing automatically. At initialisation, the
+Plain Lua measures custom timings only. The Defold package feeds the
+performance recorders. At initialisation, the
 `performance` table accepts `app_start`, `screen_load`, `web_vitals`, `hangs`,
 `frames` and `network`. Set a switch to `false` to disable it.
 `performance_sample_rate` ranges from 0 to 1 (default 1) and applies to
 screen loads, frames and network calls. Custom timings are always unsampled.
+
+Set `hang_threshold_ms` at initialisation to choose the shortest frame that
+counts as a hang (default 500 ms, minimum 250 ms).
+
+`dp.endpoint_name(url)` returns the lower-case host and normalised route,
+keeping non-default ports and dropping credentials, query and fragment.
+It returns `nil` for a URL without a scheme or host. To customise grouping,
+pass a `network_name(url, method, name)` function at initialisation. Return
+the default `name`, a replacement string or `nil` to skip the call.
 
 ## Consent
 
@@ -216,7 +225,7 @@ function init(self)
 end
 
 function update(self, dt)
-    sdk.update()
+    sdk.update(dt)
 end
 
 function final(self)
@@ -249,6 +258,49 @@ plain JSON.
 - **Storage.** Native builds use files in the Defold save folder. On HTML5,
   `io` writes do not persist. The SDK uses `sys.save` and `sys.load` tables
   and writes a full snapshot for each event in place of a journal append.
+
+### Performance
+
+Call `sdk.update(dt)` every frame. If you omit `dt`, the SDK warns once
+and its clock does not advance.
+
+The clock adds up Defold’s `dt` values, with one-frame resolution. Defold
+caps `dt` at `engine.max_time_step` (0.5 seconds by default). On a frame
+that hits the cap or on the first frame (where `dt` is zero), the SDK uses
+the wall time since the previous frame or initialisation if it exceeds
+`dt` and is at most 60 seconds. Longer gaps count as `dt`. A backwards
+wall-clock change never moves the SDK clock back. Without LuaSocket, the
+SDK warns once and uses only `dt`. The first frame after focus returns or
+the window is restored counts only `dt` and contributes no frame sample or hang.
+
+- **App start.** Cold start runs from `sdk.init` to the first drawn frame.
+  Engine boot before Lua runs is invisible. Warm start runs from the return
+  to focus after iconification to the first drawn frame after that return.
+- **Frames and hangs.** The SDK groups `$frame_stats` by screen in one-minute
+  windows. A single frame lasting at least `hang_threshold_ms` counts as a
+  hang. The SDK reports the duration only. No second Lua thread can read
+  the main stack for a hang error. A freeze that never ends goes undetected.
+- **Network.** `sdk.http_request(...)` takes the same arguments as
+  `http.request`. Only calls through the wrapper are measured. The SDK
+  excludes its own requests and records no query, headers or body.
+- **Screen loads.** Only `sdk.load_proxy(proxy_url, name)` measures a proxy
+  load. It posts `async_load` and sets the screen. Calling `screen()` alone
+  sends no `$screen_load`. Forward messages from the loading script as shown
+  below. The game still posts `init` and `enable`.
+
+```lua
+function show_inventory(self)
+    sdk.load_proxy(msg.url("#inventory"), "Inventory")
+end
+
+function on_message(self, message_id, message, sender)
+    sdk.on_message(message_id, message, sender)
+    if message_id == hash("proxy_loaded") then
+        msg.post(sender, "init")
+        msg.post(sender, "enable")
+    end
+end
+```
 
 ### [Declared platform limits](docs/conformance/defold-limits.txt)
 

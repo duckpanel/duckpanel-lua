@@ -8,3 +8,13 @@ iconification and final().
 SKIP C-PLAT-13 (MUST) — Defold exposes no editor or development signal to
 Lua. Error reports default to production unless the caller sets environment
 explicitly in sdk.init.
+
+SKIP C-HANG-1 — The hang capability is "number" only. No second Lua thread
+can read the main stack during a hang, so hang_errors is unavailable.
+
+The headless engine cannot verify warm starts or when the first frame is drawn.
+Only sdk.http_request calls and sdk.load_proxy loads are measured.
+
+The clock adds dt. On the first frame or when dt reaches engine.max_time_step,
+it uses elapsed wall time if longer than dt and at most 60 seconds. Longer
+gaps, frames without LuaSocket and the first frame after resume use dt only.

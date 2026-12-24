@@ -9,8 +9,17 @@
   for Lua errors, `signal` for previous Defold crashes).
 - `track` now refuses `$timing`, `$app_start`, `$screen_load`, `$web_vitals`,
   `$hang`, `$frame_stats` and `$network_stats`.
-- Added `performance` and `performance_sample_rate` options. This version
-  takes no automatic measurements.
+- Added `performance` and `performance_sample_rate` options.
+- Defold now advances its clock with `sdk.update(dt)` and accounts for stalls.
+- Measure cold and warm app starts in Defold.
+- Measure proxy screen loads with `sdk.load_proxy` and `sdk.on_message`.
+- Report the duration of single-frame hangs in Defold.
+- Group Defold frame statistics by screen in one-minute windows.
+- Measure Defold HTTP calls through `sdk.http_request`.
+- Group calls with `dp.endpoint_name` and customise names with `network_name`.
+- Set `hang_threshold_ms` to adjust hang detection (default 500, minimum 250).
+- Drop call samples with a non-numeric status.
+- Never send negative custom timings.
 - `wrap` rethrows Lua interrupts without reporting them.
 
 ## 0.1.0 (2026-12-21)
