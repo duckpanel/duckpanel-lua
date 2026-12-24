@@ -21,6 +21,58 @@ describe("manual errors", function()
         assert.equal("$error", q[#q].event)
         return q[#q].props
     end
+    it("includes the current screen in reports and before_send", function()
+        local seen
+        o.before_send = function(p)
+            seen = p["$screen_name"]
+            return p
+        end
+        local c = dp.new("abc", o)
+        c:capture_error("first")
+        assert.is_nil(last(c)["$screen_name"])
+        now = 123
+        c:screen("Order 8841")
+        c:capture_error("second")
+        assert.equal("Order 8841", seen)
+        assert.equal(seen, last(c)["$screen_name"])
+        assert.same({ t = 123, kind = "screen", message = seen }, last(c)["$trail"][2])
+    end)
+
+    it("limits screens by code point and ignores invalid names", function()
+        local c = dp.new("abc", o)
+        local ducks = string.rep("🦆", 200)
+        local function check(name, expected, count)
+            c:screen(name)
+            c:capture_error("test")
+            assert.equal(expected, last(c)["$screen_name"])
+            assert.equal(count, #warnings)
+        end
+        check(string.rep("x", 300), string.rep("x", 200), 1)
+        check(ducks, ducks, 1)
+        check(ducks .. "🦆", ducks, 2)
+        check("", ducks, 3)
+        check(42, ducks, 4)
+        check("\255", ducks, 5)
+    end)
+
+    it("retains screens across reset and consent changes without recording opted-out crumbs", function()
+        local c = dp.new("abc", o)
+        c:screen("Home")
+        c:reset()
+        c:capture_error("reset")
+        assert.equal("Home", last(c)["$screen_name"])
+        c:opt_out()
+        c:opt_in()
+        c:capture_error("back")
+        assert.equal("Home", last(c)["$screen_name"])
+        c:opt_out()
+        c:screen("Menu")
+        assert.equal(0, #c.trail)
+        c:opt_in()
+        c:capture_error("menu")
+        assert.equal("Menu", last(c)["$screen_name"])
+        assert.equal(0, #last(c)["$trail"])
+    end)
     it("journals handled reports and every queued event crumb", function()
         local files = {}
         o.storage = {

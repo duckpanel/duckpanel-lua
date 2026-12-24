@@ -1,6 +1,51 @@
 local json = require("duckpanel.json")
 local M = { DEFAULT_ENDPOINT = "https://ingest.duckpanel.io" }
 
+local hex = "[0-9A-Fa-f]"
+local four = hex:rep(4)
+local uuid = "^" .. four:rep(2) .. "-" .. (four .. "-"):rep(3) .. four:rep(3) .. "$"
+
+function M.id_like(s)
+    if s:match(uuid) then
+        return true
+    end
+    return s:find("[0-9]") ~= nil
+        and (
+            not s:find("[^0-9]")
+            or (#s >= 12 and not s:find("[^0-9A-Fa-f]"))
+            or (#s >= 16 and not s:find("[^A-Za-z0-9_-]"))
+        )
+end
+
+function M.route_name(path)
+    if type(path) ~= "string" then
+        return nil
+    end
+    path = path:match("^[^?#]*")
+    if path == "" then
+        return "/"
+    end
+    return (
+        path:gsub("[^/]+", function(segment)
+            if M.id_like(segment) then
+                return "*"
+            end
+            return segment
+        end)
+    )
+end
+
+-- Input has already passed UTF-8 validation.
+function M.cut_codepoints(s, limit)
+    for i in s:gmatch("()[^\128-\191]") do
+        if limit == 0 then
+            return s:sub(1, i - 1)
+        end
+        limit = limit - 1
+    end
+    return s
+end
+
 local function valid_ipv6(address)
     -- A final dotted IPv4 address occupies two of the eight groups.
     local tail = address:match(":(%d+%.%d+%.%d+%.%d+)$")

@@ -152,6 +152,7 @@ function M.report(c, err, context, trace)
     local p = {
         ["$error_type"] = "Error",
         ["$error_message"] = tostring(err),
+        ["$screen_name"] = c.screen_name,
         ["$mechanism"] = "exception",
         ["$handled"] = handled,
         ["$fatal"] = false,

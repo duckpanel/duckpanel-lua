@@ -109,6 +109,29 @@ local function build(c, all)
         c.last_build = c.now()
     end
 end
+local function add_crumb(c, crumb)
+    table.insert(c.trail, crumb)
+    if #c.trail > 100 then
+        table.remove(c.trail, 1)
+    end
+end
+
+function methods.screen(c, name)
+    local length = type(name) == "string" and json.length(name)
+    if not length or length == 0 then
+        c.warn("invalid screen name")
+        return
+    end
+    if length > 200 then
+        c.warn("screen name truncated to 200 code points")
+        name = wire.cut_codepoints(name, 200)
+    end
+    c.screen_name = name
+    if not c.out then
+        add_crumb(c, { t = c.now(), kind = "screen", message = name })
+    end
+end
+
 local function enqueue(c, name, caller, opts, report)
     local now = c.now()
     local session = c.session
@@ -142,10 +165,7 @@ local function enqueue(c, name, caller, opts, report)
         crumb = json.decode(encoded)
     end
     c.session, c.last_event = session, now
-    table.insert(c.trail, crumb)
-    if #c.trail > 100 then
-        table.remove(c.trail, 1)
-    end
+    add_crumb(c, crumb)
     queue.push(c, event)
     storage.append(c, event)
     if queue.size(c) >= c.flush_at then

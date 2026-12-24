@@ -161,3 +161,44 @@ it("converts UTC calendar months and checks lifetime limits", function()
     assert.equal(2, ttl.for_event({ days = 5 }, "open", { days = 2 }, 0, warn))
     assert.equal(5, ttl.for_event({ days = 5 }, "$identify", { days = 2 }, 0, warn))
 end)
+
+it("masks ASCII identifiers and preserves route separators", function()
+    local route = require("duckpanel").route_name
+    assert.is_nil(route(42))
+    for path, expected in pairs({
+        [""] = "/",
+        ["?x=1"] = "/",
+        ["#top"] = "/",
+        ["/orders/8841"] = "/orders/*",
+        ["/orders/8841?tab=items"] = "/orders/*",
+        ["/docs/v1/intro#top"] = "/docs/v1/intro",
+        ["/settings/profile"] = "/settings/profile",
+        ["/u/3f2a9c1e-8b7d-4c6a-9e5f-1a2b3c4d5e6f/edit"] = "/u/*/edit",
+        ["/blog/2024/12/my-post"] = "/blog/*/*/my-post",
+        ["/level_1"] = "/level_1",
+        ["/"] = "/",
+        ["//é1234567890123456/42/"] = "//é1234567890123456/*/",
+    }) do
+        assert.equal(expected, route(path))
+    end
+    if os.setlocale("en_US.ISO8859-1", "ctype") then
+        local result = route("//é1234567890123456/42/")
+        os.setlocale("C", "ctype")
+        assert.equal("//é1234567890123456/*/", result)
+    end
+end)
+
+it("recognizes numeric, UUID, hex and token identifiers", function()
+    for _, s in ipairs({
+        "8841",
+        "3f2a9c1e-8b7d-4c6a-9e5f-1a2b3c4d5e6f",
+        "9fceb02d0ae598e95dc970b74767f19372d61af8",
+        "abcDEF123456ghiJKL",
+        "abcdef123456",
+    }) do
+        assert.is_true(wire.id_like(s))
+    end
+    for _, s in ipairs({ "deadbeefcafe", "report-2024", "level_1", "v1", "٣٣", "１２", "é1234567890123456" }) do
+        assert.is_false(wire.id_like(s))
+    end
+end)

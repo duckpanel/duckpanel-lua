@@ -2,6 +2,14 @@ local client = require("duckpanel.client")
 local M = { name = "lua", version = "0.1.0", new = client.new, io_storage = require("duckpanel.storage").io_storage }
 M.DEFAULT_ENDPOINT = client.DEFAULT_ENDPOINT
 M.resolve_endpoint = client.resolve_endpoint
+local route_name = require("duckpanel.wire").route_name
+function M.route_name(path)
+    local ok, name = pcall(route_name, path)
+    if ok then
+        return name
+    end
+    pcall(print, "duckpanel: route_name failed")
+end
 local default
 function M.init(key, options)
     if default then

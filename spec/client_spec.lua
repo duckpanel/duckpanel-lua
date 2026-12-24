@@ -495,3 +495,15 @@ os.execute("kill -9 "..os.getenv("victim"))
         assert.equals(28, q[3].ttl_days)
     end)
 end)
+
+it("warns before module screen initialization", function()
+    local sdk = assert(loadfile("duckpanel/init.lua"))()
+    local original, warning = print
+    _G.print = function(s)
+        warning = s
+    end
+    local ok = pcall(sdk.screen, "Home")
+    _G.print = original
+    assert.is_true(ok)
+    assert.equal("duckpanel: initialize before screen", warning)
+end)
