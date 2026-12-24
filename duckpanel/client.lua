@@ -232,6 +232,63 @@ function methods._measures(c, kind)
         and (not sampled[kind] or c.state.sample < c.performance_sample_rate)
 end
 
+local function checked_duration(c, kind, ms)
+    if type(ms) == "number" and ms < math.huge and ms > -math.huge then
+        ms = wire.round(ms)
+        if ms >= 0 then
+            return ms
+        end
+    end
+    c.warn("invalid duration for " .. kind)
+end
+
+function methods._record_app_start(c, ms, kind)
+    if not methods._measures(c, "app_start") then
+        return
+    end
+    if kind ~= "cold" and kind ~= "warm" then
+        c.warn("invalid app start kind")
+        return
+    end
+    ms = checked_duration(c, "app_start", ms)
+    if ms and ms <= 60000 then
+        perf(c, "$app_start", { ["$duration_ms"] = ms, ["$start_kind"] = kind })
+    end
+end
+
+function methods._record_screen_load(c, ms)
+    if not c.screen_name or not methods._measures(c, "screen_load") then
+        return
+    end
+    ms = checked_duration(c, "screen_load", ms)
+    if not ms or ms > 60000 then
+        return
+    end
+    local times, now = c.screen_load_times, c.monotonic_ms()
+    while times[1] and now - times[1] >= 60000 do
+        table.remove(times, 1)
+    end
+    if #times < 60 then
+        times[#times + 1] = now
+        perf(c, "$screen_load", { ["$duration_ms"] = ms, ["$screen_name"] = c.screen_name })
+    end
+end
+
+function methods._record_hang(c, ms)
+    if not methods._measures(c, "hangs") then
+        return
+    end
+    ms = checked_duration(c, "hangs", ms)
+    if not ms or ms < c.hang_threshold_ms then
+        return
+    end
+    local now = c.monotonic_ms()
+    if not c.last_hang or now - c.last_hang >= 10000 then
+        c.last_hang = now
+        perf(c, "$hang", { ["$duration_ms"] = ms, ["$screen_name"] = c.screen_name })
+    end
+end
+
 local function pair_key(endpoint, method)
     return #endpoint .. ":" .. endpoint .. method
 end
@@ -571,6 +628,8 @@ local function configure(c, key, o, endpoint)
     end
     c.performance = c.performance or {}
     c.performance_sample_rate = setting("performance_sample_rate", 1, 0, 1, true)
+    c.hang_threshold_ms = setting("hang_threshold_ms", 500, 250, 86400000)
+    c.screen_load_times = {}
     c.flush_at = setting("flush_at", 50, 1, 500)
     c.interval = setting("flush_interval_ms", 10000, 1000, 600000)
     c.max_queued_events = setting("max_queued_events", 10000, 100, 100000)

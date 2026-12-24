@@ -27,6 +27,104 @@ describe("performance events", function()
         }
     end)
 
+    it("records valid starts even at sample rate zero", function()
+        options.performance_sample_rate = 0
+        local c = dp.new("abc", options)
+        c:_record_app_start(812, "cold")
+        c:_record_app_start(60001, "warm")
+        assert.equals(0, #warnings)
+        for _, ms in ipairs({ -1, "x", 0 / 0, math.huge }) do
+            c:_record_app_start(ms, "cold")
+        end
+        c:_record_app_start(10, "hot")
+        assert.equals(5, #warnings)
+        assert.equals(1, c.count)
+        local e = c.state.queue[1]
+        assert.equals("$app_start", e.event)
+        assert.same({
+            ["$duration_ms"] = 812,
+            ["$start_kind"] = "cold",
+            ["$session_id"] = c.session,
+            ["$platform"] = "lua",
+            ["$os"] = "linux",
+            ["$os_version"] = "1",
+            ["$app_version"] = "2",
+        }, e.props)
+        c:screen("Home")
+        c:_record_screen_load(240)
+        assert.equals(1, c.count)
+    end)
+
+    it("limits named screen loads to 60 per rolling minute", function()
+        local c = dp.new("abc", options)
+        c:_record_screen_load(100)
+        c:screen("Home")
+        c:_record_screen_load(60001)
+        c:_record_screen_load(240)
+        local e = c.state.queue[1]
+        assert.equals("$screen_load", e.event)
+        assert.equals("Home", e.props["$screen_name"])
+        assert.equals(240, e.props["$duration_ms"])
+        now, mono = 90000, 59999
+        for _ = 1, 60 do
+            c:_record_screen_load(10)
+        end
+        assert.equals(60, c.count)
+        mono = 60000
+        c:_record_screen_load(10)
+        c:_record_screen_load(10)
+        assert.equals(61, c.count)
+        assert.equals(0, #warnings)
+    end)
+
+    it("spaces hangs by ten monotonic seconds", function()
+        local c = dp.new("abc", options)
+        c:screen("Feed")
+        c:_record_hang(499)
+        c:_record_hang(600)
+        c:_record_hang(600)
+        now, mono = 20000, 9999
+        c:_record_hang(650)
+        assert.equals(1, c.count)
+        local e = c.state.queue[1]
+        assert.equals("$hang", e.event)
+        assert.equals(600, e.props["$duration_ms"])
+        assert.equals("Feed", e.props["$screen_name"])
+        mono = 10000
+        c:_record_hang(700)
+        assert.equals(700, c.state.queue[2].props["$duration_ms"])
+    end)
+
+    it("clamps or defaults invalid hang thresholds", function()
+        for _, case in ipairs({ { 100, 240, 260 }, { "x", 499, 500 }, { 0 / 0, 499, 500 } }) do
+            options.hang_threshold_ms = case[1]
+            local c = dp.new("abc", options)
+            c:_record_hang(case[2])
+            c:_record_hang(case[3])
+            assert.equals(case[3], c.state.queue[1].props["$duration_ms"])
+            assert.is_nil(c.state.queue[1].props["$screen_name"])
+        end
+        assert.equals(3, #warnings)
+    end)
+
+    it("respects switches, opt out and missing monotonic time", function()
+        local function check(c)
+            c:screen("Home")
+            c:_record_app_start(100, "warm")
+            c:_record_screen_load(100)
+            c:_record_hang(600)
+            assert.equals(0, c.count)
+        end
+        options.performance = { app_start = false, screen_load = false, hangs = false }
+        check(dp.new("abc", options))
+        options.performance = nil
+        local c = dp.new("abc", options)
+        c:opt_out()
+        check(c)
+        options.clock.monotonic_ms = nil
+        check(dp.new("abc", options))
+    end)
+
     it("uses monotonic elapsed time, the current session and only allowed properties", function()
         options.ttl = { days = 7 }
         local c = dp.new("abc", options)
