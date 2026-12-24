@@ -99,7 +99,36 @@ play.script:42: update]]
             modules[1], modules[3] = modules[3], modules[1]
         end
     end)
+    it("indexes only modules used by readable frames", function()
+        stack = { "0x2ab", "0x002a000100696b24", "0x100" }
+        modules[3] = { name = "unused", address = "0x300" }
+        local p = report()
+        assert.same({ { name = "lib", base = "0x200" }, { name = "game", base = "0x100" } }, p["$modules"])
+        assert.same({
+            { kind = "native", addr = "0x2ab", module = 0, ["function"] = "Run" },
+            { kind = "native", addr = "0x100", module = 1, ["function"] = "Start" },
+        }, p["$frames"])
+        assert.same({ "duckpanel: previous crash has unreadable native addresses" }, warnings)
+    end)
+    it("skips unreadable handlers and warns only once for multiple skipped frames", function()
+        stack = { "0x101", "0x002a000100696b24", "0xabcd000100696b25" }
+        extra = "1 lib 0x002a000100696b24 _sigtramp + 1"
+        local p = report()
+        assert.same({ "duckpanel: previous crash has unreadable native addresses" }, warnings)
+        assert.same({ { kind = "native", addr = "0x101", module = 0 } }, p["$frames"])
+        local _, _, skipped = record.native(api, 1)
+        assert.is_true(skipped)
+    end)
+    it("keeps bit 47 when the upper 16 bits are zero", function()
+        stack = { "0x0000ffff12345678" }
+        local frames, _, skipped = record.native(api, 1)
+        assert.equal("0xffff12345678", frames[1].addr)
+        assert.is_false(skipped)
+    end)
     local cases = {
+        unreadable = function()
+            stack = { "0x002a000100696b24", "0xabcd000100696b25" }
+        end,
         missing = function()
             api.get_modules = nil
         end,

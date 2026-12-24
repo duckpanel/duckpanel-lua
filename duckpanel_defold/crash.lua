@@ -69,36 +69,42 @@ local function native(stack, modules, extra)
     end
     local names = symbols(extra)
     local frames, used, indices = json.array(), json.array(), {}
-    local trimmed = false
+    local trimmed, skipped = false, false
     for _, s in ipairs(stack) do
         local addr, key = address(s)
         if not addr then
             return
         end
-        local best
-        for _, image in ipairs(images) do
-            if image.key <= key and (not best or image.key > best.key) then
-                best = image
-            end
-        end
-        if not best then
-            return
-        end
-        local name = names[addr]
-        if not trimmed and handlers[name] then
-            frames, used, indices = json.array(), json.array(), {}
-            trimmed = true
+        local upper = key:sub(1, 4)
+        if upper ~= "0000" and upper ~= "ffff" then
+            skipped = true
         else
-            if not indices[best] then
-                indices[best] = #used
-                table.insert(used, { name = best.name, base = best.base })
+            local best
+            for _, image in ipairs(images) do
+                if image.key <= key and (not best or image.key > best.key) then
+                    best = image
+                end
             end
-            table.insert(frames, { kind = "native", addr = addr, module = indices[best], ["function"] = name })
+            if not best then
+                return
+            end
+            local name = names[addr]
+            if not trimmed and handlers[name] then
+                frames, used, indices = json.array(), json.array(), {}
+                trimmed = true
+            else
+                if not indices[best] then
+                    indices[best] = #used
+                    table.insert(used, { name = best.name, base = best.base })
+                end
+                table.insert(frames, { kind = "native", addr = addr, module = indices[best], ["function"] = name })
+            end
         end
     end
     if #frames > 0 then
-        return frames, used
+        return frames, used, skipped
     end
+    return nil, nil, skipped
 end
 
 function M.native(api, handle)
@@ -128,7 +134,7 @@ local function report_crash(client, api, handle)
     local stack = call(api.get_backtrace, handle)
     local extra = call(api.get_extra_data, handle)
     local screen = call(api.get_user_field, handle, 31)
-    local frames, modules = native(stack, call(api.get_modules, handle), extra)
+    local frames, modules, skipped = native(stack, call(api.get_modules, handle), extra)
     if type(signal) ~= "number" then
         signal = nil
     end
@@ -145,6 +151,9 @@ local function report_crash(client, api, handle)
         report["$error_type"] = "NativeCrash"
         report["$screen_name"] = type(screen) == "string" and screen ~= "" and screen or nil
         if frames then
+            if skipped then
+                client.warn("previous crash has unreadable native addresses")
+            end
             report["$frames"], report["$modules"] = frames, modules
         else
             client.warn("previous crash has no readable native stack")

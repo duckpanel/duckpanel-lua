@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skip native crash frames whose addresses appear to contain pointer authentication bits.
 - Unlike 0.1.0, the SDK replaces absolute script paths with `/` and the file
   name in stack frames, anonymous function names and the source locations
   at the start of error messages.
