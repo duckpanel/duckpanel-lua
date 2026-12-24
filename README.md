@@ -204,11 +204,14 @@ If the hook raises an error, the SDK drops the report and logs a warning.
 The SDK reapplies the limits to the returned table.
 
 ```lua
-options.before_send = function(report)
-    report["$error_message"] = report["$error_message"]:gsub("token=%S+", "token=[redacted]")
-    return report
-end
-local client = dp.init(key, options)
+local dp = require("duckpanel")
+local client = dp.init("YOUR_PROJECT_KEY", {
+    clock = { now_ms = function() return os.time() * 1000 end },
+    before_send = function(report)
+        report["$error_message"] = report["$error_message"]:gsub("token=%S+", "token=[redacted]")
+        return report
+    end,
+})
 ```
 
 ```lua
