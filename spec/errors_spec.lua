@@ -360,6 +360,13 @@ error("exit returned")
             assert.same({ native(0), text, native(1), native(0) }, frames)
             assert.same({ { name = "lib", base = "0x3" }, game }, list)
         end)
+        it("drops dotnet and unknown kinds while preserving native and text frames", function()
+            local plain = { file = "main.lua" }
+            local dotnet = { kind = "dotnet", module = 1, token = 1, il = 0 }
+            local unknown = { kind = "unknown", module = 0, addr = "0x1" }
+            local frames = capture({ plain, dotnet, native(0), unknown, text }, { game, { name = "unused" } })
+            assert.same({ plain, native(0), text }, frames)
+        end)
         it("drops invalid addresses and indices", function()
             local frames, list = capture({
                 native(0, "0X1"),

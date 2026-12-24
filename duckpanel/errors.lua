@@ -89,9 +89,9 @@ local function natives(p)
     local stack, modules, indices = json.array(), json.array(), {}
     local size = 2
     for _, f in ipairs(p["$frames"]) do
-        if f.kind ~= "native" then
+        if f.kind == nil or f.kind == "text" then
             table.insert(stack, f)
-        elseif address(f.addr) then
+        elseif f.kind == "native" and address(f.addr) then
             local i = f.module
             if type(i) == "number" and i >= 0 and i < #old and i % 1 == 0 then
                 local m = old[i + 1]
