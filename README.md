@@ -183,9 +183,33 @@ client:track("preview", { level = 3 }, { ttl = { days = 2 } })
 
 Capture failures manually. Include only context you intend to send.
 
-Unlike 0.1.0, the SDK replaces absolute script paths with `/` and the file
-name in stack frames, anonymous function names and the source locations
-at the start of error messages.
+Unlike 0.1.0, the SDK shortens absolute script paths in stack frames and
+anonymous function names to `/` followed by the file name. It does the same
+for `file:` URLs, paths the runtime cut to `...tail` and local paths with
+a `..` segment.
+
+The SDK sends the error message as written, cutting it to 8 KiB at a UTF-8
+character boundary. If the runtime puts a `path:line: ` location at the
+very start, the SDK shortens the path as it does in stack frames. It uses
+`?` if there is no file name. Other relative locations such as Defold’s
+`main/main.script:5: ` and the rest of the message stay unchanged.
+
+To remove secrets or personal data, set `before_send` in the options passed
+at initialisation. It receives only the report’s own properties, such as
+`$error_message`, `$frames`, `$context` and `$trail`, after the SDK shortens
+paths and applies limits. The SDK adds super and automatic properties later.
+
+Edit and return the table, or return `nil` or `false` to drop the report.
+If the hook raises an error, the SDK drops the report and logs a warning.
+The SDK reapplies the limits to the returned table.
+
+```lua
+options.before_send = function(report)
+    report["$error_message"] = report["$error_message"]:gsub("token=%S+", "token=[redacted]")
+    return report
+end
+local client = dp.init(key, options)
+```
 
 ```lua
 local ok, err = pcall(load_level, 3)
@@ -258,7 +282,8 @@ plain JSON.
 - **Native crashes.** On the next launch, the SDK reads Defold’s crash
   record if the `crash` module is available. Unless the player has opted
   out, it sends one fatal `$error` with `$mechanism` set to `"signal"`.
-  This works independently of `capture_errors`.
+  This works independently of `capture_errors`. The `before_send` hook sees
+  both Lua error reports and the native crash report from the previous run.
 
   The report includes the signal and the native addresses on the crashing
   thread’s stack. It lists only the modules containing those addresses,
