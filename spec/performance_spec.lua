@@ -169,3 +169,120 @@ describe("custom timings", function()
         assert.spy(output).was.called_with("duckpanel: initialize before time_end")
     end)
 end)
+
+describe("performance sampling", function()
+    local options, warnings, files, draw
+    local kinds = { "app_start", "screen_load", "web_vitals", "hangs", "frames", "network" }
+    local function clock()
+        return 0
+    end
+    local function new()
+        return dp.new("abc", options)
+    end
+    before_each(function()
+        warnings, files, draw = {}, {}, "\128\0\0\0"
+        options = {
+            clock = { now_ms = clock, monotonic_ms = clock },
+            random = {
+                bytes = function(n)
+                    return n == 4 and draw or string.rep("\0", n)
+                end,
+            },
+            transport = { send = function() end },
+            logger = function(line)
+                table.insert(warnings, line)
+            end,
+            storage = {
+                read = function(key)
+                    return files[key]
+                end,
+                write = function(key, value)
+                    files[key] = value
+                    return true
+                end,
+                remove = function() end,
+            },
+        }
+    end)
+
+    it("defaults on and disables only explicit false switches", function()
+        local default = new()
+        options.performance = { frames = false, network = 0, web_vitals = true, unknown = false }
+        local switched = new()
+        assert.same({}, warnings)
+        options.performance = 5
+        local invalid = new()
+        assert.equals(1, #warnings)
+        assert.matches("^duckpanel: .*performance", warnings[1])
+        for _, kind in ipairs(kinds) do
+            assert.is_true(default:_measures(kind))
+            assert.equals(kind ~= "frames", switched:_measures(kind))
+            assert.is_true(invalid:_measures(kind))
+        end
+    end)
+
+    it("warns and clamps or defaults invalid rates", function()
+        for i, rate in ipairs({ 1.5, -1, "x", 0 / 0 }) do
+            options.performance_sample_rate = rate
+            local c = new()
+            assert.equals(i, #warnings)
+            assert.matches("^duckpanel: .*performance_sample_rate", warnings[i])
+            assert.equals(rate ~= -1, c:_measures("frames"))
+        end
+    end)
+
+    it("samples only screen loads, frames and network below the rate", function()
+        for _, rate in ipairs({ 0, 0.5, 0.51, 1 }) do
+            options.performance_sample_rate = rate
+            local c = new()
+            for _, kind in ipairs({ "screen_load", "frames", "network" }) do
+                assert.equals(rate > 0.5, c:_measures(kind))
+            end
+            assert.is_true(c:_measures("app_start"))
+            assert.is_true(c:_measures("hangs"))
+        end
+        options.performance = { app_start = false, hangs = false }
+        local c = new()
+        assert.is_false(c:_measures("app_start"))
+        assert.is_false(c:_measures("hangs"))
+        assert.same({}, warnings)
+    end)
+
+    it("keeps the saved draw through restart, reset and opt-out", function()
+        local c = new()
+        local function saved()
+            assert.equals(0.5, json.decode(files[c.file]).sample)
+        end
+        saved()
+        draw = "\0\0\0\0"
+        c = new()
+        assert.equals(0.5, c.state.sample)
+        c:reset()
+        saved()
+        c:opt_out()
+        saved()
+        local out = new()
+        saved()
+        options.clock.monotonic_ms = nil
+        out:opt_in()
+        local unclocked = new()
+        for _, kind in ipairs(kinds) do
+            assert.is_false(c:_measures(kind))
+            assert.is_false(unclocked:_measures(kind))
+        end
+    end)
+
+    it("repairs missing or invalid draws without losing saved identity", function()
+        local c = new()
+        c.state.distinct_id = "saved"
+        draw = "\0\0\0\1"
+        for _, value in ipairs({ false, -1, 1, "bad" }) do
+            c.state.sample = value or nil
+            files[c.file] = json.encode(c.state)
+            local restored = new()
+            assert.equals("saved", restored:get_distinct_id())
+            assert.equals(1 / 2 ^ 32, json.decode(files[c.file]).sample)
+        end
+        assert.same({}, warnings)
+    end)
+end)

@@ -224,6 +224,14 @@ local function perf(c, name, fields, caller, summary)
     submit(c, event)
 end
 
+local sampled = { screen_load = true, frames = true, network = true }
+function methods._measures(c, kind)
+    return not c.out
+        and type(c.monotonic_ms) == "function"
+        and c.performance[kind] ~= false
+        and (not sampled[kind] or c.state.sample < c.performance_sample_rate)
+end
+
 function methods.time(c, name)
     if c.out then
         return
@@ -422,7 +430,7 @@ end
 
 local function configure(c, key, o, endpoint)
     c.url = wire.url(endpoint, key)
-    local function setting(name, default, low, high)
+    local function setting(name, default, low, high, fractional)
         local n = o[name]
         if n == nil then
             return default
@@ -431,12 +439,19 @@ local function configure(c, key, o, endpoint)
             c.warn("invalid " .. name)
             return default
         end
-        local result = math.max(low, math.min(high, math.floor(n)))
+        local result = math.max(low, math.min(high, fractional and n or math.floor(n)))
         if result ~= n then
             c.warn("clamped " .. name)
         end
         return result
     end
+    c.performance = o.performance
+    if c.performance ~= nil and type(c.performance) ~= "table" then
+        c.warn("invalid performance")
+        c.performance = nil
+    end
+    c.performance = c.performance or {}
+    c.performance_sample_rate = setting("performance_sample_rate", 1, 0, 1, true)
     c.flush_at = setting("flush_at", 50, 1, 500)
     c.interval = setting("flush_interval_ms", 10000, 1000, 600000)
     c.max_queued_events = setting("max_queued_events", 10000, 100, 100000)
@@ -468,7 +483,12 @@ local function configure(c, key, o, endpoint)
     s.distinct_id = s.distinct_id or (s.queue[1] and s.queue[1].distinct_id) or c.uuid()
     s.anon = s.anon or s.distinct_id
     s.super = s.super or json.object()
-    if fresh or c.out then
+    local valid_sample = type(s.sample) == "number" and s.sample >= 0 and s.sample < 1
+    if not valid_sample then
+        local b1, b2, b3, b4 = c.bytes(4):byte(1, 4)
+        s.sample = (((b1 * 256 + b2) * 256 + b3) * 256 + b4) / 2 ^ 32
+    end
+    if fresh or c.out or not valid_sample then
         storage.save(c)
     end
     c.session, c.last_event, c.trail = c.uuid(), c.last_build, json.array()
