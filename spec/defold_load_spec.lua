@@ -1,8 +1,10 @@
-describe("Defold start and proxy timing", function()
+describe("Defold shell timing", function()
+    local previous_http = _G.http
     local sdk, listener, starts, loads, posts, screens
     local sys, socket, window, hash, msg = _G.sys, _G.socket, _G.window, _G.hash, _G.msg
     local services, core = package.loaded["duckpanel_defold.services"], package.loaded["duckpanel.init"]
     after_each(function()
+        _G.http = previous_http
         _G.sys, _G.socket, _G.window, _G.hash, _G.msg = sys, socket, window, hash, msg
         package.loaded["duckpanel_defold.services"], package.loaded["duckpanel.init"] = services, core
     end)
@@ -60,6 +62,78 @@ describe("Defold start and proxy timing", function()
             end,
         }
         sdk = dofile("duckpanel_defold/init.lua")
+    end)
+
+    it("passes HTTP arguments and results through and measures callback time", function()
+        local client = sdk.init("key")
+        local args, measured
+        _G.http = {
+            request = function(...)
+                args = { ... }
+                return 17
+            end,
+        }
+        client._measure_call = function(_, ...)
+            measured = { ... }
+        end
+        local headers, options, instance, response = {}, {}, {}, { status = 201 }
+        local function callback(owner, id, result)
+            assert.equals(instance, owner)
+            assert.equals(17, id)
+            assert.equals(response, result)
+            return "done"
+        end
+        assert.equals(17, sdk.http_request("url", "POST", callback, headers, "data", options))
+        assert.equals("url", args[1])
+        assert.equals("POST", args[2])
+        assert.equals(headers, args[4])
+        assert.equals("data", args[5])
+        assert.equals(options, args[6])
+        sdk.update(0.025)
+        assert.equals("done", args[3](instance, 17, response))
+        assert.same({ "url", "POST", 25, 201 }, measured)
+    end)
+
+    it("reports no answer for zero and invalid statuses and isolates measurement errors", function()
+        local client = sdk.init("key")
+        local status, measured
+        _G.http = {
+            request = function(_, _, callback)
+                return callback(nil, 1, { status = status })
+            end,
+        }
+        client._measure_call = function(_, _, _, _, code)
+            measured = { code }
+            error("measurement failed")
+        end
+        for _, value in ipairs({ 0, "200" }) do
+            status, measured = value, nil
+            assert.equals(
+                1,
+                sdk.http_request("url", "GET", function(_, id)
+                    return id
+                end)
+            )
+            assert.same({}, measured)
+        end
+    end)
+
+    it("requests before init and while opted out", function()
+        _G.http = {
+            request = function(_, _, callback)
+                callback(nil, 1, {})
+                return 1
+            end,
+        }
+        assert.equals(1, sdk.http_request("url", "GET"))
+        local client = sdk.init("key")
+        local measured = false
+        client.out = true
+        client._measure_call = function()
+            measured = true
+        end
+        assert.equals(1, sdk.http_request("url", "GET"))
+        assert.is_false(measured)
     end)
 
     it("counts two steps from init and each iconified return", function()

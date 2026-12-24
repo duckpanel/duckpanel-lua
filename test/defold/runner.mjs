@@ -15,6 +15,13 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 }
 const requests = []
 const server = createServer(async (req, res) => {
+    if (req.method === 'GET') {
+        assert.match(req.url, /^\/items\/\d+$/)
+        res.writeHead(200, { 'Content-Length': 2 }).end('{}')
+        return
+    }
+    assert.equal(req.method, 'POST')
+    assert.equal(req.url, '/v1/batch?key=' + key)
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
     const bytes = Buffer.concat(chunks)
@@ -108,6 +115,13 @@ try {
     const before = requests.length
     await run("measure", "1.0")
     const events = requests.slice(before).flatMap(r => r.body.events)
+    const network = events.filter(e => e.event === "$network_stats")
+    assert.equal(network.length, 1)
+    const stats = network[0].props
+    assert.equal(stats.$endpoint, `127.0.0.1:${server.address().port}/items/*`)
+    assert.equal(stats.$method, "GET")
+    assert.equal(stats.$buckets.reduce((a, b) => a + b, 0), 2)
+    assert.equal(stats.$failed, 0)
     const starts = events.filter(e => e.event === "$app_start")
     assert.equal(starts.length, 1)
     assert.equal(starts[0].props.$start_kind, "cold")

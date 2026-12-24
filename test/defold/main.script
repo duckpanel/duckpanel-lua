@@ -65,6 +65,14 @@ function init(self)
         end
         if mode == "measure" then
             self.frame = 0
+            self.completed = 0
+            local endpoint = sys.get_config_string("duckpanel_test.endpoint")
+            for i = 1, 2 do
+                sdk.http_request(endpoint .. "/items/" .. i, "GET", function(_, _, response)
+                    assert(response.status == 200)
+                    self.completed = self.completed + 1
+                end)
+            end
             sdk.load_proxy(msg.url("#level"), "Level 1")
             sdk.time("stall")
             return
@@ -116,7 +124,7 @@ function update(self, dt)
         if self.frame == 5 then
             local start = socket.gettime()
             while socket.gettime() - start < 1.2 do end
-        elseif self.frame == self.finish_frame then
+        elseif self.finish_frame and self.frame >= self.finish_frame and self.completed == 2 then
             sdk.time_end("stall")
             sdk.final()
             sys.exit(0)

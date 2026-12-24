@@ -72,6 +72,27 @@ function M.init(key, options)
     return client
 end
 
+function M.http_request(url, method, callback, headers, post_data, options)
+    local client, timer = active, frames
+    local start = client and not client.out and timer.now()
+    local function wrapped(...)
+        if start and not client.out then
+            local response = select(3, ...)
+            pcall(function()
+                local status = response and response.status
+                if type(status) ~= "number" or status == 0 then
+                    status = nil
+                end
+                client:_measure_call(url, method, timer.now() - start, status)
+            end)
+        end
+        if callback then
+            return callback(...)
+        end
+    end
+    return http.request(url, method, wrapped, headers, post_data, options)
+end
+
 local function load_proxy(url, name)
     msg.post(url, "async_load")
     if active then

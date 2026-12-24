@@ -1,10 +1,10 @@
 -- Only the loopback server used by this project. It sends Content-Length.
 local id = 0
 
-local function post(client, port, path, headers, body)
+local function exchange(client, port, path, method, headers, body)
     assert(client:connect("127.0.0.1", tonumber(port)))
     local lines = {
-        "POST " .. path .. " HTTP/1.1",
+        method .. " " .. path .. " HTTP/1.1",
         "Host: 127.0.0.1:" .. port,
         "Connection: close",
         "Content-Length: " .. #body,
@@ -28,12 +28,11 @@ local function post(client, port, path, headers, body)
 end
 
 local function request(url, method, callback, headers, body, options)
-    assert(method == "POST")
     local port, path = url:match("^http://127%.0%.0%.1:(%d+)(/.*)$")
     assert(port, "expected local test URL")
     local client = assert(socket.tcp())
-    client:settimeout(options.timeout)
-    local ok, result = pcall(post, client, port, path, headers, body)
+    client:settimeout(options and options.timeout or 10)
+    local ok, result = pcall(exchange, client, port, path, method, headers or {}, body or "")
     client:close()
     id = id + 1
     if not ok then
