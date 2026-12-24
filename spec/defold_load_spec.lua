@@ -94,6 +94,41 @@ describe("Defold shell timing", function()
         assert.same({ "url", "POST", 25, 201 }, measured)
     end)
 
+    it("forwards the HTTP callback without counting the call after opt-out", function()
+        local reply, sent
+        _G.http = {
+            request = function(_, _, callback)
+                reply = callback
+            end,
+        }
+        local services_stub = package.loaded["duckpanel_defold.services"]
+        services_stub.clock.now_ms = _G.socket.gettime
+        services_stub.transport = {
+            send = function()
+                sent = true
+            end,
+        }
+        package.loaded["duckpanel.init"].init = require("duckpanel.client").new
+        local client = sdk.init("abc", { performance_sample_rate = 1 })
+        local measure = spy.on(client, "_measure_call")
+        local record = spy.on(client, "_record_call")
+        local instance, response = {}, { status = 200 }
+        sdk.http_request("https://192.0.2.1/play", "GET", function(owner, id, result)
+            assert.equals(instance, owner)
+            assert.equals(17, id)
+            assert.equals(response, result)
+            return "done"
+        end)
+        client:opt_out()
+        assert.equals("done", reply(instance, 17, response))
+        assert.spy(measure).was_not.called()
+        assert.spy(record).was_not.called()
+        client:close()
+        assert.same({}, client.state.queue)
+        assert.same({}, client.state.outbox)
+        assert.is_nil(sent)
+    end)
+
     it("reports no answer for zero and invalid statuses and isolates measurement errors", function()
         local client = sdk.init("key")
         local status, measured
