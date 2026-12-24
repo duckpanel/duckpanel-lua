@@ -1,0 +1,196 @@
+local dp = require("duckpanel")
+local json = require("duckpanel.json")
+local record = require("duckpanel_defold.crash")
+
+describe("Defold previous crash", function()
+    local api, stack, modules, extra, field, warnings, released, client
+    before_each(function()
+        stack = { "0x101", "0x202", "0X02AB", "0x100" }
+        modules = { { name = "game", address = "0x100" }, { name = "lib", address = "0x200" } }
+        extra = [[0 game 0x101 OnCrash + 3
+1 lib 0x202 _sigtramp + 1
+2 lib 0x0002ab Run + 4
+game(Start+0x1) [0x100]
+play.script:42: update]]
+        field, warnings, released = "Play", {}, nil
+        api = {
+            load_previous = function()
+                return 1
+            end,
+            get_signum = function()
+                return 11
+            end,
+            get_backtrace = function()
+                return stack
+            end,
+            get_modules = function()
+                return modules
+            end,
+            get_extra_data = function()
+                return extra
+            end,
+            get_user_field = function(h, i)
+                if h == 1 and i == 31 then
+                    return field
+                end
+            end,
+            set_user_field = function(i, s)
+                if i == 31 then
+                    field = s
+                end
+            end,
+            release = function(h)
+                released = h
+            end,
+        }
+        client = dp.new("abc", {
+            clock = {
+                now_ms = function()
+                    return 0
+                end,
+            },
+            flush_at = 500,
+            logger = function(s)
+                table.insert(warnings, s)
+            end,
+        })
+    end)
+    local function report()
+        record.report_previous(client, api)
+        assert.equal(1, released)
+        assert.equal("", field)
+        local q = client.state.queue
+        return json.decode(json.encode(q[#q].props))
+    end
+    it("removes handler frames and indexes modules in first-use order", function()
+        local p = report()
+        assert.equal("Play", p["$screen_name"])
+        assert.same({ { name = "lib", base = "0x200" }, { name = "game", base = "0x100" } }, p["$modules"])
+        assert.same({
+            { kind = "native", addr = "0x2ab", module = 0, ["function"] = "Run" },
+            { kind = "native", addr = "0x100", module = 1, ["function"] = "Start" },
+        }, p["$frames"])
+        for _, f in ipairs(p["$frames"]) do
+            assert.matches("^0x[0-9a-f]+$", f.addr)
+            assert.is_true(#f.addr <= 18 and f.module >= 0 and f.module < #p["$modules"])
+        end
+        assert.same({}, warnings)
+    end)
+    it("strips Windows paths and omits unknown names and empty screens", function()
+        stack = { "00007FF6ABCD1234" }
+        modules = { { name = [[C:\Users\x\game\game.exe]], address = "00007FF6ABCD0000" } }
+        extra, field = "unrecognized", ""
+        local p = report()
+        assert.is_nil(p["$screen_name"])
+        assert.same({ { name = "game.exe", base = "0x7ff6abcd0000" } }, p["$modules"])
+        assert.same({ { kind = "native", addr = "0x7ff6abcd1234", module = 0 } }, p["$frames"])
+    end)
+    it("chooses the closest lower base independent of ordering at high addresses", function()
+        stack = { "0xffffff8000001234" }
+        modules = {
+            { name = "high", address = "0xffffff8000000000" },
+            { name = "low", address = "0x1" },
+            { name = "above", address = "0xffffff8000001235" },
+        }
+        for _ = 1, 2 do
+            local frames, used = record.native(api, 1)
+            assert.equal(stack[1], frames[1].addr)
+            assert.same({ { name = "high", base = "0xffffff8000000000" } }, used)
+            modules[1], modules[3] = modules[3], modules[1]
+        end
+    end)
+    local cases = {
+        missing = function()
+            api.get_modules = nil
+        end,
+        throwing = function()
+            api.get_modules = function()
+                error("failed")
+            end
+        end,
+        empty = function()
+            modules = {}
+        end,
+        number = function()
+            stack[3] = 123
+        end,
+        base = function()
+            modules[1].address = 123
+        end,
+        null = function()
+            stack[3] = "(nil)"
+        end,
+        invalid = function()
+            stack[3] = "0xZZ"
+        end,
+        long = function()
+            stack[3] = string.rep("1", 17)
+        end,
+        short = function()
+            stack = {}
+        end,
+        below = function()
+            stack[4] = "0xff"
+        end,
+    }
+    for label, change in pairs(cases) do
+        it("falls back to text once for " .. label, function()
+            change()
+            local p = report()
+            assert.is_nil(p["$modules"])
+            assert.equal("play.script", p["$frames"][1].file)
+            assert.same({ "duckpanel: previous crash has no readable native stack" }, warnings)
+        end)
+    end
+    it("releases without sending when opted out", function()
+        client:opt_out()
+        record.report_previous(client, api)
+        assert.equal(1, released)
+        assert.equal("", field)
+        assert.equal(0, #client.state.queue)
+    end)
+    it("limits field bytes and tolerates setter errors", function()
+        record.remember_screen(api, "Menu")
+        assert.equal("Menu", field)
+        record.remember_screen(api, string.rep("x", 256))
+        assert.equal("", field)
+        api.set_user_field = function()
+            error("failed")
+        end
+        record.remember_screen(api, "Play")
+    end)
+    it("remembers the accepted screen after clearing a missing record", function()
+        local old, sys, services, core =
+            _G.crash, _G.sys, package.loaded["duckpanel_defold.services"], package.loaded["duckpanel.init"]
+        finally(function()
+            _G.crash, _G.sys = old, sys
+            package.loaded["duckpanel_defold.services"], package.loaded["duckpanel.init"] = services, core
+        end)
+        api.load_previous = function() end
+        _G.crash = api
+        _G.sys = {
+            get_sys_info = function()
+                return {}
+            end,
+            get_config_string = function() end,
+            get_config_number = function()
+                return 0.5
+            end,
+        }
+        package.loaded["duckpanel_defold.services"] = {
+            clock = {
+                now_ms = function()
+                    return 0
+                end,
+            },
+            storage = function() end,
+        }
+        package.loaded["duckpanel.init"] = dofile("duckpanel/init.lua")
+        local sdk = dofile("duckpanel_defold/init.lua")
+        sdk.init("abc", { logger = function() end })
+        assert.equal("", field)
+        sdk.screen("Menu")
+        sdk.screen("")
+        assert.equal("Menu", field)
+    end)
+end)

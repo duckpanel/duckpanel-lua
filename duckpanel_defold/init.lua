@@ -1,6 +1,7 @@
 -- luacheck: globals msg hash
 local clock = require("duckpanel_defold.clock")
 local hooks = require("duckpanel_defold.hooks")
+local record = require("duckpanel_defold.crash")
 local core = require("duckpanel.init")
 local services = require("duckpanel_defold.services")
 local storage = require("duckpanel.storage")
@@ -91,6 +92,14 @@ function M.http_request(url, method, callback, headers, post_data, options)
         end
     end
     return http.request(url, method, wrapped, headers, post_data, options)
+end
+
+function M.screen(name)
+    local result = core.screen(name)
+    if crash then
+        record.remember_screen(crash, active and active.screen_name)
+    end
+    return result
 end
 
 local function load_proxy(url, name)

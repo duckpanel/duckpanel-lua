@@ -88,8 +88,16 @@ try {
     assert.equal(fatal.$mechanism, "signal")
     assert.equal(fatal.$handled, false)
     assert.equal(fatal.$context.signal, 11)
-    assert.deepEqual(fatal.$context.backtrace, ["0x123"])
-    assert.equal(fatal.$frames[0].file, "play.script")
+    assert.deepEqual(fatal.$context.backtrace, ["0x1010", "0x3020", "0x10ab", "0x3040"])
+    assert.equal(fatal.$screen_name, "Play")
+    assert.deepEqual(fatal.$frames, [
+        { kind: "native", addr: "0x10ab", module: 0, function: "Update" },
+        { kind: "native", addr: "0x3040", module: 1, function: "Dispatch" }
+    ])
+    assert.deepEqual(fatal.$modules, [
+        { name: "game", base: "0x1000" },
+        { name: "system", base: "0x3000" }
+    ])
     const reports = requests[4].body.events.slice(1).map(e => e.props)
     for (const p of reports) {
         assert.equal(p.$handled, false)

@@ -29,6 +29,23 @@ function init(self)
             }
             if mode == "no_signal" then
                 crash.get_signum = nil
+            else
+                crash.get_backtrace = function()
+                    return { "0x1010", "0x3020", "0x10ab", "0x3040" }
+                end
+                crash.get_modules = function()
+                    return { { name = "system", address = "0x3000" }, { name = "game", address = "0x1000" } }
+                end
+                crash.get_extra_data = function()
+                    return [[0 game 0x1010 OnCrash + 16
+1 system 0x3020 _sigtramp + 32
+2 game 0x000010ab Update + 5
+3 system 0x3040 Dispatch + 8]]
+                end
+                crash.get_user_field = function(h, index)
+                    assert(h == 7 and index == 31)
+                    return "Play"
+                end
             end
             window.set_listener = function(fn)
                 listener = fn
