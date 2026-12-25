@@ -172,6 +172,7 @@ play.script:42: update]]
         assert.equal(client.session, saved[30])
     end)
     it("removes handler frames and indexes modules in first-use order", function()
+        client:screen("Menu")
         local p = report()
         assert.equal("Play", p["$screen_name"])
         assert.same({ { name = "lib", base = "0x200" }, { name = "game", base = "0x100" } }, p["$modules"])
@@ -189,6 +190,7 @@ play.script:42: update]]
         stack = { "00007FF6ABCD1234" }
         modules = { { name = [[C:\Users\x\game\game.exe]], address = "00007FF6ABCD0000" } }
         extra, field = "unrecognized", ""
+        client:screen("Menu")
         local p = report()
         assert.is_nil(p["$screen_name"])
         assert.same({ { name = "game.exe", base = "0x7ff6abcd0000" } }, p["$modules"])

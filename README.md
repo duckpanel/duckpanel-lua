@@ -138,8 +138,8 @@ millisecond. Starting the same name again restarts the timer.
 
 ## Screens
 
-Call `client:screen("Inventory")` when the view changes. Error reports include
-the current `$screen_name`. For routes, `dp.route_name` strips queries and
+Call `client:screen("Inventory")` when the view changes. Tracked events, identity and
+profile updates, and error reports include the current `$screen_name` when queued. For routes, `dp.route_name` strips queries and
 fragments and replaces ID-like segments with `*`.
 
 ```lua

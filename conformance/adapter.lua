@@ -3,7 +3,8 @@ local sdk = require("duckpanel")
 local hello = [[
 {"hello":{"sdk":"%s","version":"%s","contract":"1.3",
 "capabilities":["storage","exceptions","instances","await_flush","sync_storage",
-"network","app_start","screen_load","hangs","frames","native_frames","previous_run","release_on_events"],
+"network","app_start","screen_load","hangs","frames","native_frames","previous_run","release_on_events",
+"screen_on_events"],
 "skips":{
 "C-PLAT-1":"Plain Lua has no device metadata API.",
 "C-PLAT-5":"Plain Lua has no project version unless supplied by the host.",

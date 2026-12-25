@@ -158,14 +158,16 @@ end
 local function enqueue(c, name, caller, opts, report)
     local now = c.now()
     local session = event_session(c, now)
+    local automatic = wire.merge(nil, c.auto)
+    automatic["$screen_name"] = c.screen_name
     local props
     if report then
-        props = errors.props(c, report, session, now)
+        props = errors.props(c, report, session, now, automatic)
         if not props then
             return
         end
     else
-        props = wire.merge(c.state.super, c.auto, session, caller)
+        props = wire.merge(c.state.super, automatic, session, caller)
         local reason = validate.event(name, props)
         if reason then
             c.warn(reason)

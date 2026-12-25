@@ -32,6 +32,7 @@ describe("performance events", function()
         local c = dp.new("abc", options)
         c:track("play")
         c:identify("player")
+        c:screen("Shop")
         c:time("load")
         c:time_end("load")
         c:_record_app_start(10, "cold")
@@ -50,6 +51,11 @@ describe("performance events", function()
             { "play", "$identify", "$timing", "$app_start", "$screen_load", "$hang", "$frame_stats", "$network_stats" }
         for _, name in ipairs(names) do
             local e = assert(events[name], name)
+            if name == "$screen_load" or name == "$hang" then
+                assert.equals("Home", e.props["$screen_name"])
+            else
+                assert.is_nil(e.props["$screen_name"])
+            end
             assert.equals("r1", e.props["$release"])
             assert.equals("u1", e.props["$update_id"])
             assert.equals("staging", e.props["$environment"])

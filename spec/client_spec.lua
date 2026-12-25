@@ -49,6 +49,26 @@ describe("delivery", function()
             },
         }
     end)
+    it("sends the screen from when each ordinary event was queued", function()
+        local c = new()
+        c:track("start")
+        c:screen("Shop")
+        c:track("browse")
+        c:identify("one")
+        c:set_user_properties({ a = 1 })
+        c:set_once({ b = 2 })
+        c:increment("x")
+        c:track("buy", { ["$screen_name"] = "Checkout" })
+        c:screen("Cart")
+        c:flush()
+        local events = decode(requests[1].body).events
+        assert.is_nil(events[1].props["$screen_name"])
+        for i, name in ipairs({ "browse", "$identify", "$set", "$set_once", "$add" }) do
+            assert.equals(name, events[i + 1].event)
+            assert.equals("Shop", events[i + 1].props["$screen_name"])
+        end
+        assert.equals("Checkout", events[7].props["$screen_name"])
+    end)
     it("adds no crumb or network measurement for a file URL ending in a slash", function()
         o.clock.monotonic_ms = o.clock.now_ms
         local c = new()

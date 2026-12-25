@@ -269,18 +269,15 @@ function M.report(c, err, context, trace)
     return p
 end
 
-function M.props(c, p, session, now)
+function M.props(c, p, session, now, auto)
     if not admit(c.limiter, p, now) then
         return
     end
     -- Only the report carries release fields so before_send can remove them.
-    local auto, previous = json.object(), c.recovering
-    for k, v in pairs(c.auto or {}) do
-        auto[k] = v
-    end
+    local previous = c.recovering
     auto["$release"], auto["$update_id"], auto["$environment"] = nil, nil, nil
     if previous then
-        -- A report about an earlier run never takes this run's version or session.
+        auto["$screen_name"] = nil
         auto["$app_version"], session = previous.app_version, previous.session_id
     end
     local merged = wire.merge(c.state.super, auto, session, p)

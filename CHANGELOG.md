@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Include the current `$screen_name` on tracked events, identity and profile updates.
 - Include configured release and update IDs and non-production environments on every event.
 
 - Recovered Defold crashes use the crashed run's last known time and
