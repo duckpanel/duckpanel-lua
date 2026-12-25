@@ -109,6 +109,11 @@ duckpanel: invalid endpoint; expected an http(s) base URL without query or fragm
 
 ## Track and identify
 
+Set `release` and `update_id` at init to include them on every event.
+Neither plain Lua nor Defold exposes a build number, so there is no default
+release. A non-production `environment` goes on every event. Errors default
+to `production`.
+
 ```lua
 client:track("level_started", { level = 3 })
 client:identify(user_id) -- after sign-in

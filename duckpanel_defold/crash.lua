@@ -183,6 +183,7 @@ local function report_crash(client, api, handle)
     options.before_send = function(report)
         report["$mechanism"] = "signal"
         report["$environment"] = environment
+        report["$update_id"] = nil
         report["$fatal"] = true
         report["$error_type"] = "NativeCrash"
         report["$screen_name"], report["$release"], report["$trail"] = screen, release, json.array()

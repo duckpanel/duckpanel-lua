@@ -192,7 +192,8 @@ local function enqueue(c, name, caller, opts, report)
     submit(c, event)
 end
 
-local perf_keys = { "$platform", "$os", "$os_version", "$app_version", "$device_model" }
+local perf_keys =
+    { "$platform", "$os", "$os_version", "$app_version", "$device_model", "$release", "$update_id", "$environment" }
 local function perf(c, name, fields, caller, summary)
     if c.out then
         return

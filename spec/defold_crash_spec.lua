@@ -127,9 +127,11 @@ play.script:42: update]]
     end)
     it("leaves out what the previous run did not save", function()
         saved = { [28] = "", [29] = "" }
-        new_client({ release = "r2", app_version = "2.0.0" })
+        new_client({ release = "r2", update_id = "u2", environment = "staging", app_version = "2.0.0" })
         local p = report()
         assert.is_nil(p["$release"])
+        assert.is_nil(p["$update_id"])
+        assert.is_nil(p["$environment"])
         assert.is_nil(p["$app_version"])
         assert.is_nil(p["$session_id"])
         client:track("next")

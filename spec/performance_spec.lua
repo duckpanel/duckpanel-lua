@@ -27,6 +27,62 @@ describe("performance events", function()
         }
     end)
 
+    it("includes release fields on ordinary events, timings, starts and summaries", function()
+        options.release, options.update_id, options.environment = "r1", "u1", "staging"
+        local c = dp.new("abc", options)
+        c:track("play")
+        c:identify("player")
+        c:time("load")
+        c:time_end("load")
+        c:_record_app_start(10, "cold")
+        c:_record_frame(16)
+        mono = 60000
+        c:update()
+        for i, name in ipairs({ "play", "$identify", "$timing", "$app_start", "$frame_stats" }) do
+            local e = c.state.queue[i]
+            assert.equals(name, e.event)
+            assert.equals("r1", e.props["$release"])
+            assert.equals("u1", e.props["$update_id"])
+            assert.equals("staging", e.props["$environment"])
+        end
+    end)
+
+    it("only sends production on errors", function()
+        for i = 1, 2 do
+            options.environment = i == 1 and "production" or nil
+            local c = dp.new("abc", options)
+            c:track("play")
+            c:_record_app_start(10, "cold")
+            c:capture_error("oops")
+            local q = c.state.queue
+            assert.is_nil(q[1].props["$environment"])
+            assert.is_nil(q[2].props["$environment"])
+            assert.equals("production", q[3].props["$environment"])
+        end
+    end)
+
+    it("ignores invalid release fields", function()
+        for _, value in ipairs({ 42, "" }) do
+            options.release, options.update_id, options.environment = value, value, value
+            local c = dp.new("abc", options)
+            c:track("play")
+            c:_record_app_start(10, "cold")
+            local q = c.state.queue
+            for j = 1, 2 do
+                assert.is_nil(q[j].props["$environment"])
+                assert.is_nil(q[j].props["$release"])
+                assert.is_nil(q[j].props["$update_id"])
+            end
+        end
+    end)
+
+    it("lets a tracked release override the configured release", function()
+        options.release = "r1"
+        local c = dp.new("abc", options)
+        c:track("play", { ["$release"] = "r2" })
+        assert.equals("r2", c.state.queue[1].props["$release"])
+    end)
+
     it("records valid starts even at sample rate zero", function()
         options.performance_sample_rate = 0
         local c = dp.new("abc", options)

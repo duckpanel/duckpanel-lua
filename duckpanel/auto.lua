@@ -35,6 +35,11 @@ local function locale(value)
     end
     return (tag:gsub("_", "-"))
 end
+local function nonempty(value)
+    if type(value) == "string" and value ~= "" then
+        return value
+    end
+end
 return function(o)
     if not host and not (o.platform and o.os and o.os_version) then
         pcall(detect)
@@ -45,5 +50,8 @@ return function(o)
         ["$os_version"] = o.os_version or version,
         ["$locale"] = locale(o.locale),
         ["$app_version"] = o.app_version,
+        ["$release"] = nonempty(o.release),
+        ["$update_id"] = nonempty(o.update_id),
+        ["$environment"] = o.environment ~= "production" and nonempty(o.environment) or nil,
     }
 end

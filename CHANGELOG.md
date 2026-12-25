@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Include configured release and update IDs and non-production environments on every event.
+
 - Recovered Defold crashes use the crashed run's last known time and
   environment. Crash user fields 26 and 27 are now also reserved.
 - Report a previous native crash with the crashed run's release, app version

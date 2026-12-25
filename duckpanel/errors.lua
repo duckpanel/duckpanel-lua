@@ -280,6 +280,7 @@ function M.props(c, p, session, now)
         for k, v in pairs(c.auto or {}) do
             auto[k] = v
         end
+        auto["$release"], auto["$update_id"], auto["$environment"] = nil, nil, nil
         auto["$app_version"], session = previous.app_version, previous.session_id
     end
     local merged = wire.merge(c.state.super, auto, session, p)
