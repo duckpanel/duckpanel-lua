@@ -296,8 +296,13 @@ plain JSON.
   If it cannot read the stack as native frames, it warns once and sends
   the available signal, backtrace and extra data as before.
 
-  The SDK reserves crash user field 31 for the screen that was current
-  at the crash. **Do not use user field 31** in your game.
+  The report describes the run that crashed: its release, app version,
+  session and screen, kept in crash user fields 28 to 31 (`release`,
+  `app_version`, session ID, screen). A field holds at most 255 bytes; a
+  longer value is not saved, and the report leaves it out rather than
+  using the new run's. The report’s `$trail` is empty, because the
+  breadcrumbs of the crashed run are not saved. **Do not use user fields
+  28 to 31** in your game.
 
   Defold records no debug ID, so reports are grouped by module and address
   offset and are not symbolicated.

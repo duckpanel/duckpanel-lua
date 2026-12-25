@@ -273,10 +273,19 @@ function M.props(c, p, session, now)
     if not admit(c.limiter, p, now) then
         return
     end
-    local merged = wire.merge(c.state.super, c.auto, session, p)
+    local auto, previous = c.auto, c.recovering
+    if previous then
+        -- A report about an earlier run never takes this run's version or session.
+        auto = json.object()
+        for k, v in pairs(c.auto or {}) do
+            auto[k] = v
+        end
+        auto["$app_version"], session = previous.app_version, previous.session_id
+    end
+    local merged = wire.merge(c.state.super, auto, session, p)
     if #json.encode(merged) <= 65536 then
         return merged
     end
-    return fit(wire.merge(nil, c.auto, session, p))
+    return fit(wire.merge(nil, auto, session, p))
 end
 return M

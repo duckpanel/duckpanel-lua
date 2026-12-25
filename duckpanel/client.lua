@@ -132,6 +132,13 @@ function methods.screen(c, name)
     end
 end
 
+local function set_session(c, session, now)
+    if session ~= c.session and c.on_session then
+        pcall(c.on_session, session)
+    end
+    c.session, c.last_event = session, now
+end
+
 local function event_session(c, now)
     if now - c.last_event > 1800000 then
         return c.uuid()
@@ -177,7 +184,9 @@ local function enqueue(c, name, caller, opts, report)
     else
         crumb = json.decode(encoded)
     end
-    c.session, c.last_event = session, now
+    if not c.recovering then
+        set_session(c, session, now)
+    end
     add_crumb(c, crumb)
     submit(c, event)
 end
@@ -219,7 +228,7 @@ local function perf(c, name, fields, caller, summary)
     local days = ttl.for_event(c.ttl, name, nil, now, c.warn)
     local event = wire.event(name, now, c.state.distinct_id, json.decode(json.encode(props)), days)
     if not summary then
-        c.session, c.last_event = props["$session_id"], now
+        set_session(c, props["$session_id"], now)
     end
     submit(c, event)
 end
@@ -564,7 +573,8 @@ function methods.reset(c)
     local id, session, now = c.uuid(), c.uuid(), c.now()
     local s = c.state
     s.distinct_id, s.anon, s.super = id, id, json.object()
-    c.session, c.last_event, c.trail = session, now, json.array()
+    set_session(c, session, now)
+    c.trail = json.array()
     storage.save(c)
 end
 local function wipe(c)

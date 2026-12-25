@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Report a previous native crash with the crashed run's release, app version
+  and session, and with no breadcrumbs, never the new run's. Defold crash user
+  fields 28 to 30 are now reserved for this.
 - Skip native crash frames whose addresses appear to contain pointer authentication bits.
 - Unlike 0.1.0, the SDK replaces absolute script paths with `/` and the file
   name in stack frames, anonymous function names and the source locations

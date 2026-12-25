@@ -3,7 +3,20 @@ local json = require("duckpanel.json")
 local record = require("duckpanel_defold.crash")
 
 describe("Defold previous crash", function()
-    local api, stack, modules, extra, field, warnings, released, client
+    local api, stack, modules, extra, field, saved, warnings, released, client, now
+    local function new_client(options)
+        options = options or {}
+        options.clock = {
+            now_ms = function()
+                return now
+            end,
+        }
+        options.flush_at = 500
+        options.logger = function(s)
+            table.insert(warnings, s)
+        end
+        client = dp.new("abc", options)
+    end
     before_each(function()
         stack = { "0x101", "0x202", "0X02AB", "0x100" }
         modules = { { name = "game", address = "0x100" }, { name = "lib", address = "0x200" } }
@@ -12,7 +25,7 @@ describe("Defold previous crash", function()
 2 lib 0x0002ab Run + 4
 game(Start+0x1) [0x100]
 play.script:42: update]]
-        field, warnings, released = "Play", {}, nil
+        field, saved, warnings, released, now = "Play", {}, {}, nil, 0
         api = {
             load_previous = function()
                 return 1
@@ -32,28 +45,22 @@ play.script:42: update]]
             get_user_field = function(h, i)
                 if h == 1 and i == 31 then
                     return field
+                elseif h == 1 then
+                    return saved[i]
                 end
             end,
             set_user_field = function(i, s)
                 if i == 31 then
                     field = s
+                else
+                    saved[i] = s
                 end
             end,
             release = function(h)
                 released = h
             end,
         }
-        client = dp.new("abc", {
-            clock = {
-                now_ms = function()
-                    return 0
-                end,
-            },
-            flush_at = 500,
-            logger = function(s)
-                table.insert(warnings, s)
-            end,
-        })
+        new_client()
     end)
     local function report()
         record.report_previous(client, api)
@@ -62,6 +69,43 @@ play.script:42: update]]
         local q = client.state.queue
         return json.decode(json.encode(q[#q].props))
     end
+    it("sends the previous run's release, version and session with an empty trail", function()
+        saved = { [28] = "r1", [29] = "1.0.0", [30] = "old-session" }
+        new_client({ release = "r2", app_version = "2.0.0" })
+        client:track("after")
+        local session = client.session
+        local p = report()
+        assert.equal("r1", p["$release"])
+        assert.equal("1.0.0", p["$app_version"])
+        assert.equal("old-session", p["$session_id"])
+        assert.same({}, p["$trail"])
+        assert.equal(session, client.session)
+        assert.same({ [28] = "r2", [29] = "2.0.0", [30] = session }, saved)
+    end)
+    it("leaves out what the previous run did not save", function()
+        saved = { [28] = "", [29] = "" }
+        new_client({ release = "r2", app_version = "2.0.0" })
+        local p = report()
+        assert.is_nil(p["$release"])
+        assert.is_nil(p["$app_version"])
+        assert.is_nil(p["$session_id"])
+        client:track("next")
+        local q = client.state.queue
+        assert.equal("2.0.0", q[#q].props["$app_version"])
+        assert.equal(client.session, q[#q].props["$session_id"])
+    end)
+    it("saves only values that fit a field and follows the session", function()
+        new_client({ release = string.rep("r", 256), app_version = string.rep("v", 255) })
+        record.report_previous(client, api)
+        assert.same({ [28] = "", [29] = string.rep("v", 255), [30] = client.session }, saved)
+        local first = client.session
+        now = 1800001
+        client:track("later")
+        assert.is_not.equal(first, client.session)
+        assert.equal(client.session, saved[30])
+        client:reset()
+        assert.equal(client.session, saved[30])
+    end)
     it("removes handler frames and indexes modules in first-use order", function()
         local p = report()
         assert.equal("Play", p["$screen_name"])
