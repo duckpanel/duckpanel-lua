@@ -21,6 +21,18 @@ describe("manual errors", function()
         assert.equal("$error", q[#q].event)
         return q[#q].props
     end
+    it("keeps release fields removed by before_send out of errors", function()
+        o.release, o.update_id = "r1", "u1"
+        o.before_send = function(p)
+            p["$release"], p["$update_id"] = nil, nil
+            return p
+        end
+        local c = dp.new("abc", o)
+        c:capture_error("oops")
+        local p = last(c)
+        assert.is_nil(p["$release"])
+        assert.is_nil(p["$update_id"])
+    end)
     it("includes the current screen in reports and before_send", function()
         local seen
         o.before_send = function(p)

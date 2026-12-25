@@ -27,7 +27,7 @@ describe("performance events", function()
         }
     end)
 
-    it("includes release fields on ordinary events, timings, starts and summaries", function()
+    it("includes release fields on ordinary and performance events", function()
         options.release, options.update_id, options.environment = "r1", "u1", "staging"
         local c = dp.new("abc", options)
         c:track("play")
@@ -35,12 +35,21 @@ describe("performance events", function()
         c:time("load")
         c:time_end("load")
         c:_record_app_start(10, "cold")
+        c:screen("Home")
+        c:_record_screen_load(20)
+        c:_record_hang(600)
         c:_record_frame(16)
+        c:_record_call("/play", "GET", 10, 200)
         mono = 60000
         c:update()
-        for i, name in ipairs({ "play", "$identify", "$timing", "$app_start", "$frame_stats" }) do
-            local e = c.state.queue[i]
-            assert.equals(name, e.event)
+        local events = {}
+        for _, e in ipairs(c.state.queue) do
+            events[e.event] = e
+        end
+        local names =
+            { "play", "$identify", "$timing", "$app_start", "$screen_load", "$hang", "$frame_stats", "$network_stats" }
+        for _, name in ipairs(names) do
+            local e = assert(events[name], name)
             assert.equals("r1", e.props["$release"])
             assert.equals("u1", e.props["$update_id"])
             assert.equals("staging", e.props["$environment"])
