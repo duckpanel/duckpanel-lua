@@ -31,6 +31,16 @@ describe("manual errors", function()
         c:capture_error("oops")
         assert.equal("Checkout", last(c)["$screen_name"])
     end)
+    it("omits the screen when before_send removes it", function()
+        o.before_send = function(p)
+            p["$screen_name"] = nil
+            return p
+        end
+        local c = dp.new("abc", o)
+        c:screen("Shop")
+        c:capture_error("oops")
+        assert.is_nil(last(c)["$screen_name"])
+    end)
     it("keeps release fields removed by before_send out of errors", function()
         o.release, o.update_id = "r1", "u1"
         o.before_send = function(p)

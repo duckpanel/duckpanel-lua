@@ -273,11 +273,11 @@ function M.props(c, p, session, now, auto)
     if not admit(c.limiter, p, now) then
         return
     end
-    -- Only the report carries release fields so before_send can remove them.
+    -- Only the report carries release fields and the screen so before_send can remove them.
     local previous = c.recovering
     auto["$release"], auto["$update_id"], auto["$environment"] = nil, nil, nil
+    auto["$screen_name"] = nil
     if previous then
-        auto["$screen_name"] = nil
         auto["$app_version"], session = previous.app_version, previous.session_id
     end
     local merged = wire.merge(c.state.super, auto, session, p)
