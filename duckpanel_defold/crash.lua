@@ -137,7 +137,7 @@ function M.remember_run(api, client)
     remember(api, ALIVE, string.format("%.0f", last))
     remember(api, ENVIRONMENT, client.error_options and client.error_options.environment or "production")
     client.on_alive = function(now)
-        if now - last >= 500 then
+        if now < last or now - last >= 500 then
             remember(api, ALIVE, string.format("%.0f", now))
             last = now
         end

@@ -118,6 +118,13 @@ play.script:42: update]]
         client:update()
         assert.equal("1600", saved[26])
     end)
+    it("refreshes the saved time when the clock goes back an hour", function()
+        now = 3601000
+        record.remember_run(api, client)
+        now = now - 3600000
+        client:update()
+        assert.equal("1000", saved[26])
+    end)
     it("leaves out what the previous run did not save", function()
         saved = { [28] = "", [29] = "" }
         new_client({ release = "r2", app_version = "2.0.0" })
