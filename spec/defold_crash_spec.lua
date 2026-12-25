@@ -86,15 +86,24 @@ play.script:42: update]]
         new_client({
             storage = storage,
             before_send = function(r)
-                client:reset()
-                client:group("team", "new")
+                client:group("company", "other")
                 return r
             end,
         })
-        client:group("company", "other")
+        client:group("company", "current")
         assert.same({ company = "acme" }, report()["$groups"])
         client:track("next")
-        assert.same({ team = "new" }, client.state.queue[2].props["$groups"])
+        assert.same({ company = "other" }, client.state.queue[2].props["$groups"])
+    end)
+    it("drops the recovered report when before_send resets the client", function()
+        new_client({
+            before_send = function(r)
+                client:reset()
+                return r
+            end,
+        })
+        record.report_previous(client, api)
+        assert.equals(0, #client.state.queue)
     end)
     it("still cancels recovery when the hook opts out and back in", function()
         new_client({

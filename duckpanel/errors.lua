@@ -260,9 +260,7 @@ function M.report(c, err, context, trace)
     if o.before_send then
         local trail = c.trail
         p = o.before_send(fit(p))
-        -- A reset changes the current trail, not the previous crash's empty trail.
-        local cancelled = c.recovering and c.recovering.cancelled
-        if not p or c.out or cancelled or (not c.recovering and trail ~= c.trail) then
+        if not p or c.out or trail ~= c.trail then
             return
         end
         p = json.decode(json.encode(p))

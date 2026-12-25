@@ -658,9 +658,6 @@ local function wipe(c)
     queue.restore(c, s)
 end
 function methods.opt_out(c)
-    if c.recovering then
-        c.recovering.cancelled = true
-    end
     c.window = nil
     c.timers, c.timer_count = {}, 0
     c.out, c.state.opted_out, c.trail = true, true, json.array()
