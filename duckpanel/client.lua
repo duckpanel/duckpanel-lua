@@ -184,7 +184,7 @@ local function enqueue(c, name, caller, opts, report)
     else
         crumb = json.decode(encoded)
     end
-    if not c.recovering then
+    if not (report and c.recovering) then
         set_session(c, session, now)
     end
     add_crumb(c, crumb)

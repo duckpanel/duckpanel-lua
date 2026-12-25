@@ -94,6 +94,23 @@ play.script:42: update]]
         assert.equal("2.0.0", q[#q].props["$app_version"])
         assert.equal(client.session, q[#q].props["$session_id"])
     end)
+    it("lets an event sent from before_send keep the new run's session", function()
+        saved = { [30] = "old-session" }
+        new_client({
+            before_send = function(r)
+                client:track("hook")
+                return r
+            end,
+        })
+        local first = client.session
+        now = 1800001
+        local p = report()
+        assert.equal("old-session", p["$session_id"])
+        assert.is_not.equal(first, client.session)
+        local q = client.state.queue
+        assert.equal(client.session, q[#q - 1].props["$session_id"])
+        assert.equal(client.session, saved[30])
+    end)
     it("saves only values that fit a field and follows the session", function()
         new_client({ release = string.rep("r", 256), app_version = string.rep("v", 255) })
         record.report_previous(client, api)
