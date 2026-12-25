@@ -144,6 +144,43 @@ describe("delivery", function()
             assert.matches("corrupt", warnings[#warnings])
         end
     end)
+    local function full_properties()
+        local props = {}
+        for i = 1, 255 do
+            props[tostring(i)] = i
+        end
+        return props
+    end
+    it("counts automatic properties before marking the first track", function()
+        local c = new()
+        c:group("company", "acme")
+        c:screen("Play")
+        local before = #warnings
+        c:track("too many", full_properties())
+        assert.equals(before + 1, #warnings)
+        assert.matches("255", warnings[#warnings])
+        assert.equals(0, #c.state.queue)
+        c:track("next")
+        assert.is_true(c.state.queue[1].props["$session_start"])
+    end)
+    it("drops super properties when the merged error exceeds 255 properties", function()
+        local c = new()
+        c:group("company", "acme")
+        c:register(full_properties())
+        c:capture_error("oops")
+        local event = c.state.queue[1]
+        assert.equals("$error", event.event)
+        local props = event.props
+        local count = 0
+        for _ in pairs(props) do
+            count = count + 1
+        end
+        assert.is_true(count <= 255, tostring(count))
+        assert.is_true(props["$session_start"])
+        assert.same({ company = "acme" }, props["$groups"])
+        assert.equals("Error", props["$error_type"])
+        assert.equals("oops", props["$error_message"])
+    end)
     it("marks a queued error and leaves the following track unmarked", function()
         local c = new()
         c:capture_error("oops")
@@ -637,11 +674,7 @@ os.execute("kill -9 "..os.getenv("victim"))
         assert.equals("en-US", p["$locale"])
         assert.equals(2, p.level)
         assert.is_nil(p["$app_version"])
-        local props = {}
-        for i = 1, 255 do
-            props[tostring(i)] = i
-        end
-        c:track("bad", props)
+        c:track("bad", full_properties())
         assert.equals(1, c.count)
         assert.equals(1, #c.trail)
         o.app_version = "7"

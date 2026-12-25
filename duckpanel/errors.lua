@@ -281,7 +281,11 @@ function M.props(c, p, session, now, auto)
         auto["$app_version"], session = previous.app_version, previous.session_id
     end
     local merged = wire.merge(c.state.super, auto, session, p)
-    if #json.encode(merged) <= 65536 then
+    local count = 0
+    for _ in pairs(merged) do
+        count = count + 1
+    end
+    if count <= 255 and #json.encode(merged) <= 65536 then
         return merged
     end
     return fit(wire.merge(nil, auto, session, p))
