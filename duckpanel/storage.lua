@@ -91,6 +91,12 @@ local function snapshot(raw)
     end
     assert(s.distinct_id == nil or (type(s.distinct_id) == "string" and #s.distinct_id > 0))
     assert(s.anon == nil or (type(s.anon) == "string" and #s.anon > 0))
+    if s.groups ~= nil then
+        assert(json.is_object(s.groups))
+        for kind, id in pairs(s.groups) do
+            assert(type(kind) == "string" and type(id) == "string")
+        end
+    end
     assert(s.super == nil or json.is_object(s.super))
     assert(s.opted_out == nil or type(s.opted_out) == "boolean")
     for _, e in ipairs(s.queue) do

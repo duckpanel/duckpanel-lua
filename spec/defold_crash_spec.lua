@@ -69,6 +69,60 @@ play.script:42: update]]
         local q = client.state.queue
         return json.decode(json.encode(q[#q].props))
     end
+    it("uses accounts loaded before new calls and recovery hooks", function()
+        local files = {}
+        local storage = {
+            read = function(k)
+                return files[k]
+            end,
+            write = function(k, v)
+                files[k] = v
+                return true
+            end,
+        }
+        new_client({ storage = storage })
+        client:group("company", "acme")
+        saved = { [30] = client.session }
+        new_client({
+            storage = storage,
+            before_send = function(r)
+                client:reset()
+                client:group("team", "new")
+                return r
+            end,
+        })
+        client:group("company", "other")
+        assert.same({ company = "acme" }, report()["$groups"])
+        client:track("next")
+        assert.same({ team = "new" }, client.state.queue[2].props["$groups"])
+    end)
+    it("still cancels recovery when the hook opts out and back in", function()
+        new_client({
+            before_send = function(r)
+                client:opt_out()
+                client:opt_in()
+                return r
+            end,
+        })
+        record.report_previous(client, api)
+        assert.equals(0, #client.state.queue)
+    end)
+    it("omits new accounts when saved state is missing or unreadable", function()
+        for _, raw in ipairs({ false, "{" }) do
+            new_client({
+                storage = {
+                    read = function()
+                        return raw
+                    end,
+                    write = function()
+                        return true
+                    end,
+                },
+            })
+            client:group("company", "other")
+            assert.is_nil(report()["$groups"])
+        end
+    end)
     it("sends the previous run's release, version and session with an empty trail", function()
         saved = { [28] = "r1", [29] = "1.0.0", [30] = "old-session" }
         new_client({ release = "r2", app_version = "2.0.0" })

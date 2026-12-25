@@ -4,7 +4,7 @@ local hello = [[
 {"hello":{"sdk":"%s","version":"%s","contract":"1.3",
 "capabilities":["storage","exceptions","instances","await_flush","sync_storage",
 "network","app_start","screen_load","hangs","frames","native_frames","previous_run","release_on_events",
-"screen_on_events","session_start"],
+"screen_on_events","session_start","groups"],
 "skips":{
 "C-PLAT-1":"Plain Lua has no device metadata API.",
 "C-PLAT-5":"Plain Lua has no project version unless supplied by the host.",
@@ -190,6 +190,8 @@ local function execute(c)
         return sdk.resolve_endpoint(c.endpoint)
     elseif cmd == "track" then
         sdk.track(c.event, c.props, c.options)
+    elseif cmd == "group" then
+        sdk.group(c.type, c.group_id, c.props)
     elseif cmd == "identify" then
         sdk.identify(c.user_id)
     elseif cmd == "set" then

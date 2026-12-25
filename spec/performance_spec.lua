@@ -27,6 +27,16 @@ describe("performance events", function()
         }
     end)
 
+    it("omits accounts from timings and app starts", function()
+        local c = dp.new("abc", options)
+        c:group("company", "acme")
+        c:time("load")
+        mono = 10
+        c:time_end("load")
+        c:_record_app_start(10, "cold")
+        assert.is_nil(c.state.queue[1].props["$groups"])
+        assert.is_nil(c.state.queue[2].props["$groups"])
+    end)
     it("marks app start when queued first", function()
         local c = dp.new("abc", options)
         c:_record_app_start(10, "cold")

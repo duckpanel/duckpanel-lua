@@ -125,6 +125,26 @@ client:set_user_properties({ tier = "premium" })
 client:reset() -- on sign-out
 ```
 
+## Groups
+
+Use `dp.group` to associate events with up to five accounts, one per type.
+
+```lua
+dp.group("company", "acme", { plan = "pro" })
+dp.group("team", "t1")
+dp.track("joined")
+dp.group("team", nil) -- forget the team
+```
+
+Types use 1–40 lowercase ASCII letters, digits or underscores. IDs contain
+1–255 Unicode characters. Supplying a properties object also sends a
+`$group_set` event. Events include remembered accounts in `$groups`, except
+for performance events. With storage, accounts survive restarts. A recovered
+Defold crash carries the accounts saved by the crashed run.
+
+`reset` clears all accounts. `opt_out` keeps them and the SDK ignores
+`group` calls while opted out.
+
 ## Custom timings
 
 Supply a function in `clock.monotonic_ms` that returns elapsed milliseconds

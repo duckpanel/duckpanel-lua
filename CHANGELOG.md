@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `group()` to associate events with accounts and update account properties.
+
 - Mark the first event of each session and warn when dropping reserved properties.
 - Include the current `$screen_name` on tracked events, identity and profile updates.
 - Include configured release and update IDs and non-production environments on every event.

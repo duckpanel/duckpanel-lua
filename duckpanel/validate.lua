@@ -2,6 +2,7 @@ local json = require("duckpanel.json")
 local M = {}
 local sdk_event = " is the SDK's own event name, ignored"
 local reserved = {
+    ["$group_set"] = " is reserved for group updates",
     ["$error"] = " is reserved for error capture",
     ["$timing"] = sdk_event,
     ["$app_start"] = sdk_event,
@@ -44,12 +45,12 @@ function M.name(name)
     end
 end
 
-function M.event(name, props)
+function M.event(name, props, group_set)
     local reason = M.name(name)
     if reason then
         return reason
     end
-    if reserved[name] then
+    if reserved[name] and not group_set then
         return name .. reserved[name]
     end
     return M.properties(props)

@@ -155,12 +155,16 @@ local function submit(c, event)
     end
 end
 
-local function enqueue(c, name, caller, opts, report)
+local function enqueue(c, name, caller, opts, report, group_set)
     local now = c.now()
     local session = event_session(c, now)
     local automatic = wire.merge(nil, c.auto)
     automatic["$screen_name"] = c.screen_name
     local recovering = report and c.recovering
+    local groups = recovering and c.previous_groups or c.state.groups
+    if next(groups) then
+        automatic["$groups"] = wire.merge(nil, groups)
+    end
     if not recovering and session ~= c.marked then
         automatic["$session_start"] = true
     end
@@ -172,7 +176,7 @@ local function enqueue(c, name, caller, opts, report)
         end
     else
         props = wire.merge(c.state.super, automatic, session, caller)
-        local reason = validate.event(name, props)
+        local reason = validate.event(name, props, group_set)
         if reason then
             c.warn(reason)
             return
@@ -547,6 +551,54 @@ function methods.identify(c, id)
     storage.save(c)
     methods.track(c, "$identify", { ["$anon_distinct_id"] = s.anon })
 end
+function methods.group(c, kind, id, props)
+    if c.out then
+        return
+    end
+    if type(kind) ~= "string" or #kind > 40 or not kind:match("^[a-z0-9_]+$") then
+        c.warn("invalid group type")
+        return
+    end
+    local groups = c.state.groups
+    if id == nil or id == json.null then
+        groups[kind] = nil
+        storage.save(c)
+        return
+    end
+    local length = type(id) == "string" and json.length(id)
+    if not length or length < 1 or length > 255 then
+        c.warn("invalid group id")
+        return
+    end
+    if not groups[kind] then
+        local count = 0
+        for _ in pairs(groups) do
+            count = count + 1
+        end
+        if count >= 5 then
+            c.warn("at most five group types are allowed")
+            return
+        end
+    end
+    local fields
+    if props ~= nil then
+        if not json.is_object(props) then
+            c.warn("group properties must be an object")
+            return
+        end
+        fields = { ["$group_type"] = kind, ["$group_id"] = id, ["$set"] = props }
+        local reason = validate.properties(fields)
+        if reason then
+            c.warn(reason)
+            return
+        end
+    end
+    groups[kind] = id
+    storage.save(c)
+    if fields then
+        enqueue(c, "$group_set", fields, nil, nil, true)
+    end
+end
 local function user_update(c, name, props)
     if c.out then
         return
@@ -594,6 +646,7 @@ end
 function methods.reset(c)
     local id, session, now = c.uuid(), c.uuid(), c.now()
     local s = c.state
+    s.groups = json.object()
     s.distinct_id, s.anon, s.super = id, id, json.object()
     set_session(c, session, now)
     c.trail = json.array()
@@ -605,6 +658,9 @@ local function wipe(c)
     queue.restore(c, s)
 end
 function methods.opt_out(c)
+    if c.recovering then
+        c.recovering.cancelled = true
+    end
     c.window = nil
     c.timers, c.timer_count = {}, 0
     c.out, c.state.opted_out, c.trail = true, true, json.array()
@@ -682,6 +738,8 @@ local function configure(c, key, o, endpoint)
     c.ttl = ttl.valid(o.ttl, c.last_build, c.warn)
     storage.load(c, key)
     local s = c.state
+    s.groups = s.groups or json.object()
+    c.previous_groups = wire.merge(nil, s.groups)
     local fresh = not s.distinct_id
     c.out = s.opted_out
     if c.out == nil then

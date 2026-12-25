@@ -49,6 +49,101 @@ describe("delivery", function()
             },
         }
     end)
+    local json = require("duckpanel.json")
+    it("snapshots groups on account, track, identity and error events", function()
+        local c = new()
+        c:group("company", "acme", { plan = "pro" })
+        c:group("team", "t1")
+        local q = c.state.queue
+        assert.equals(1, #q)
+        assert.equals("$group_set", q[1].event)
+        local p = q[1].props
+        assert.equals("company", p["$group_type"])
+        assert.equals("acme", p["$group_id"])
+        assert.same({ plan = "pro" }, p["$set"])
+        assert.same({ company = "acme" }, p["$groups"])
+        c:track("play")
+        c:identify("player")
+        c:capture_error("oops")
+        c:group("team", nil, 42)
+        assert.same({ company = "acme" }, c.state.groups)
+        c:group("team", "t1")
+        c:group("team", json.null)
+        assert.same({ company = "acme" }, c.state.groups)
+        for i = 2, 4 do
+            assert.same({ company = "acme", team = "t1" }, q[i].props["$groups"])
+        end
+    end)
+    it("persists groups through opt-out and clears them on reset", function()
+        local c = new()
+        c:group("company", "acme")
+        assert.same({ company = "acme" }, decode(files[state]).groups)
+        c = new()
+        c:opt_out()
+        c:group("company", "other", { plan = "pro" })
+        c:opt_in()
+        c:track("play")
+        assert.same({ company = "acme" }, c.state.queue[1].props["$groups"])
+        c:reset()
+        c:track("next")
+        assert.is_nil(c.state.queue[2].props["$groups"])
+    end)
+    it("refuses invalid groups without saving or sending", function()
+        local c = new()
+        for _, args in ipairs({
+            { "Company", "x" },
+            { "", "x" },
+            { string.rep("a", 41), "x" },
+            { 1, "x" },
+            { "a", "" },
+            { "a", string.rep("é", 256) },
+            { "a", 1 },
+            { "a", "\255" },
+            { "a", "x", json.array() },
+            { "a", "x", { bad = function() end } },
+            { "a", "x", { big = string.rep("x", 8192) } },
+        }) do
+            local before, count = writes, #warnings
+            c:group(args[1], args[2], args[3])
+            assert.equals(count + 1, #warnings)
+            assert.equals(before, writes)
+            assert.same({}, c.state.groups)
+            assert.equals(0, #c.state.queue)
+        end
+    end)
+    it("allows replacement at five groups but refuses a sixth", function()
+        local c = new()
+        for i = 1, 5 do
+            c:group("type_" .. i, "x")
+        end
+        local count = #warnings
+        c:group("six", "x", { plan = "pro" })
+        assert.equals(count + 1, #warnings)
+        assert.is_nil(c.state.groups.six)
+        assert.equals(0, #c.state.queue)
+        local id = string.rep("é", 255)
+        c:group("type_1", id)
+        assert.equals(id, c.state.groups.type_1)
+    end)
+    it("reserves group set for group()", function()
+        local c = new()
+        local count = #warnings
+        c:track("$group_set", {})
+        assert.equals(count + 1, #warnings)
+        assert.equals(0, #c.state.queue)
+    end)
+    it("rejects corrupt saved groups", function()
+        local c = new()
+        c:identify("player")
+        c:group("team", "t1")
+        local s = decode(files[state])
+        for _, bad in ipairs({ json.array(), { company = 1 } }) do
+            s.groups = bad
+            files[state] = json.encode(s)
+            assert.is_not.equal("player", new():get_distinct_id())
+            assert.matches("corrupt", warnings[#warnings])
+        end
+    end)
     it("marks a queued error and leaves the following track unmarked", function()
         local c = new()
         c:capture_error("oops")
