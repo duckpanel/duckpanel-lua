@@ -2,12 +2,18 @@
 
 ## Unreleased
 
-- Add `group()` to associate events with accounts and update account properties.
-
-- Mark the first event of each session and warn when dropping reserved properties.
-- Include the current `$screen_name` on tracked events, identity and profile updates.
-- Include configured release and update IDs and non-production environments on every event.
-
+- Add `group()` to associate events with accounts and update account
+  properties. `track` now refuses `$group_set`. A recovered Defold crash
+  carries the accounts saved by the crashed run.
+- Mark the first event of each session with `$session_start`. `track` and
+  `register` drop `$session_start`, `$groups`, `$referrer_host` and the
+  `$utm_*` properties with a warning.
+- Include the current `$screen_name` on tracked events, identity and profile
+  updates.
+- Include configured release and update IDs and non-production environments
+  on every event. A recovered Defold crash no longer carries the new run's
+  update ID.
+- Error reports drop super properties when they would exceed 255 properties.
 - Recovered Defold crashes use the crashed run's last known time and
   environment. Crash user fields 26 and 27 are now also reserved.
 - Report a previous native crash with the crashed run's release, app version
