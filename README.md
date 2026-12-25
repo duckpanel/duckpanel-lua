@@ -109,6 +109,10 @@ duckpanel: invalid endpoint; expected an http(s) base URL without query or fragm
 
 ## Track and identify
 
+The first event with a session ID queued in each session carries `$session_start: true`.
+`track` and `register` drop `$session_start`, `$groups`, `$referrer_host`, `$utm_source`,
+`$utm_medium`, `$utm_campaign`, `$utm_term` and `$utm_content` with a warning for each.
+
 Set `release` and `update_id` at init to include them on every event.
 Neither plain Lua nor Defold exposes a build number, so there is no default
 release. A non-production `environment` goes on every event. Errors default

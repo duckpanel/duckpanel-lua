@@ -160,6 +160,10 @@ local function enqueue(c, name, caller, opts, report)
     local session = event_session(c, now)
     local automatic = wire.merge(nil, c.auto)
     automatic["$screen_name"] = c.screen_name
+    local recovering = report and c.recovering
+    if not recovering and session ~= c.marked then
+        automatic["$session_start"] = true
+    end
     local props
     if report then
         props = errors.props(c, report, session, now, automatic)
@@ -174,7 +178,7 @@ local function enqueue(c, name, caller, opts, report)
             return
         end
     end
-    local event_time = report and c.recovering and c.recovering.time or now
+    local event_time = recovering and recovering.time or now
     local days = ttl.for_event(c.ttl, name, opts and opts.ttl, event_time, c.warn)
     if c.out then
         return
@@ -187,11 +191,14 @@ local function enqueue(c, name, caller, opts, report)
     else
         crumb = json.decode(encoded)
     end
-    if not (report and c.recovering) then
+    if not recovering then
         set_session(c, session, now)
     end
     add_crumb(c, crumb)
     submit(c, event)
+    if not recovering then
+        c.marked = session
+    end
 end
 
 local perf_keys =
@@ -207,6 +214,9 @@ local function perf(c, name, fields, caller, summary)
     local now = c.now()
     if not summary then
         props["$session_id"] = event_session(c, now)
+        if props["$session_id"] ~= c.marked then
+            props["$session_start"] = true
+        end
     end
     if caller ~= nil then
         if not json.is_object(caller) then
@@ -235,6 +245,9 @@ local function perf(c, name, fields, caller, summary)
         set_session(c, props["$session_id"], now)
     end
     submit(c, event)
+    if not summary then
+        c.marked = props["$session_id"]
+    end
 end
 
 local sampled = { screen_load = true, frames = true, network = true }
@@ -466,7 +479,7 @@ function methods.track(c, name, props, opts)
         c.warn("properties must be an object")
         return
     end
-    enqueue(c, name, props, opts)
+    enqueue(c, name, validate.filter_props(props, c.warn), opts)
 end
 function methods.capture_error(c, err, context, trace)
     if c.out or c.capturing then
@@ -567,7 +580,9 @@ function methods.register(c, props)
     if c.out then
         return
     end
-    local merged = wire.merge(c.state.super, nil, nil, props)
+    props = props or {}
+    assert(json.is_object(props))
+    local merged = wire.merge(c.state.super, nil, nil, validate.filter_props(props, c.warn))
     local reason = validate.event("register", merged)
     if reason then
         c.warn(reason)
@@ -677,7 +692,7 @@ local function configure(c, key, o, endpoint)
     end
     s.distinct_id = s.distinct_id or (s.queue[1] and s.queue[1].distinct_id) or c.uuid()
     s.anon = s.anon or s.distinct_id
-    s.super = s.super or json.object()
+    s.super = validate.filter_props(s.super or {})
     local valid_sample = type(s.sample) == "number" and s.sample >= 0 and s.sample < 1
     if not valid_sample then
         local b1, b2, b3, b4 = c.bytes(4):byte(1, 4)

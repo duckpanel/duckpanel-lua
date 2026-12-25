@@ -49,6 +49,77 @@ describe("delivery", function()
             },
         }
     end)
+    it("marks only the first queued event after refusals", function()
+        o.before_send = function()
+            return nil
+        end
+        local c = new()
+        c:track("")
+        c:opt_out()
+        c:track("ignored")
+        c:opt_in()
+        c:capture_error("ignored")
+        c:track("a")
+        c:track("b")
+        local q = c.state.queue
+        assert.equals("a", q[1].event)
+        assert.is_true(q[1].props["$session_start"])
+        assert.is_nil(q[2].props["$session_start"])
+    end)
+    it("leaves the mark after a rate-limited error", function()
+        o.random = nil
+        local c = new()
+        for i = 1, 6 do
+            if i == 6 then
+                c:reset()
+            end
+            c:capture_error("repeat")
+        end
+        assert.equals(5, c.count)
+        c:track("next")
+        assert.is_true(c.state.queue[6].props["$session_start"])
+    end)
+    it("ignores attempts to set or suppress the session mark", function()
+        local c = new()
+        c:register({ ["$session_start"] = "x" })
+        assert.equals(1, #warnings)
+        c:track("a", { ["$session_start"] = false })
+        assert.equals(2, #warnings)
+        c:track("b", { ["$session_start"] = true })
+        assert.equals(3, #warnings)
+        assert.is_true(c.state.queue[1].props["$session_start"])
+        assert.is_nil(c.state.queue[2].props["$session_start"])
+    end)
+    it("warns for each reserved property and keeps the rest", function()
+        local c = new()
+        local names =
+            { "$groups", "$referrer_host", "$utm_source", "$utm_medium", "$utm_campaign", "$utm_term", "$utm_content" }
+        local props = { level = 1 }
+        for _, key in ipairs(names) do
+            props[key] = "x"
+        end
+        c:register(props)
+        assert.equals(#names, #warnings)
+        props.level, props.score = nil, 2
+        c:track("a", props)
+        assert.equals(2 * #names, #warnings)
+        local sent = c.state.queue[1].props
+        assert.equals(1, sent.level)
+        assert.equals(2, sent.score)
+        for _, key in ipairs(names) do
+            assert.is_nil(sent[key])
+        end
+    end)
+    it("silently removes saved reserved properties", function()
+        new():register({ level = 1 })
+        local saved = decode(files[state])
+        saved.super["$groups"] = "old"
+        files[state] = require("duckpanel.json").encode(saved)
+        local c = new()
+        assert.equals(1, c.state.super.level)
+        assert.is_nil(c.state.super["$groups"])
+        assert.equals(0, #warnings)
+    end)
     it("sends the screen from when each ordinary event was queued", function()
         local c = new()
         c:track("start")
@@ -404,9 +475,11 @@ os.execute("kill -9 "..os.getenv("victim"))
         assert.equals(1, q[2].props.level)
         assert.equals(4, q[1].ttl_days)
         assert.are_not.equal(q[1].props["$session_id"], q[2].props["$session_id"])
+        assert.is_true(q[2].props["$session_start"])
         c:reset()
         assert.equals(0, #c.trail)
         c:track("next", nil, { ttl = { days = 2 } })
+        assert.is_true(q[3].props["$session_start"])
         assert.equals(2, q[3].ttl_days)
         assert.is_nil(q[3].props.level)
         assert.are_not.equal(anon, q[3].distinct_id)
@@ -425,6 +498,8 @@ os.execute("kill -9 "..os.getenv("victim"))
         for i, k in ipairs({ "$set", "$set_once", "$add", "$add" }) do
             assert.equals(k, q[i].event)
         end
+        assert.is_nil(q[2].props["$session_start"])
+        assert.is_true(q[3].props["$session_start"])
         assert.equals(1, q[1].props["$set"].a)
         assert.equals(2, q[2].props["$set_once"].b)
         assert.equals(1, q[3].props["$add"].x)

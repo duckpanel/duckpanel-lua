@@ -90,6 +90,9 @@ play.script:42: update]]
         local q = client.state.queue
         assert.equal(1000, q[#q].time)
         assert.equal(31, q[#q].ttl_days)
+        assert.is_nil(p["$session_start"])
+        client:track("play")
+        assert.is_true(q[#q].props["$session_start"])
         assert.equal("staging", p["$environment"])
     end)
     it("uses the current time and omits missing environment on older records", function()

@@ -27,6 +27,23 @@ describe("performance events", function()
         }
     end)
 
+    it("marks app start when queued first", function()
+        local c = dp.new("abc", options)
+        c:_record_app_start(10, "cold")
+        c:track("play")
+        assert.is_true(c.state.queue[1].props["$session_start"])
+        assert.is_nil(c.state.queue[2].props["$session_start"])
+    end)
+    it("leaves the mark for the event after a summary", function()
+        local c = dp.new("abc", options)
+        c:_record_frame(16)
+        mono = 60000
+        c:update()
+        c:track("play")
+        assert.equals("$frame_stats", c.state.queue[1].event)
+        assert.is_nil(c.state.queue[1].props["$session_start"])
+        assert.is_true(c.state.queue[2].props["$session_start"])
+    end)
     it("includes release fields on ordinary and performance events", function()
         options.release, options.update_id, options.environment = "r1", "u1", "staging"
         local c = dp.new("abc", options)
@@ -116,6 +133,7 @@ describe("performance events", function()
             ["$duration_ms"] = 812,
             ["$start_kind"] = "cold",
             ["$session_id"] = c.session,
+            ["$session_start"] = true,
             ["$platform"] = "lua",
             ["$os"] = "linux",
             ["$os_version"] = "1",
@@ -229,6 +247,7 @@ describe("performance events", function()
             ["$app_version"] = "2",
             ["$device_model"] = "tablet",
             ["$session_id"] = c.session,
+            ["$session_start"] = true,
         }, event.props)
         assert.matches('"%$duration_ms":1234[,}]', json.encode(event))
         assert.equals(0, #c.trail)

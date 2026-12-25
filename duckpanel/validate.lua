@@ -12,6 +12,31 @@ local reserved = {
     ["$network_stats"] = sdk_event,
 }
 
+local reserved_props = {
+    ["$session_start"] = true,
+    ["$groups"] = true,
+    ["$referrer_host"] = true,
+    ["$utm_source"] = true,
+    ["$utm_medium"] = true,
+    ["$utm_campaign"] = true,
+    ["$utm_term"] = true,
+    ["$utm_content"] = true,
+}
+
+function M.filter_props(props, warn)
+    local copy = json.object()
+    for key, value in pairs(props) do
+        if reserved_props[key] then
+            if warn then
+                warn(key .. " is reserved, ignored")
+            end
+        else
+            copy[key] = value
+        end
+    end
+    return copy
+end
+
 function M.name(name)
     local length = type(name) == "string" and json.length(name)
     if not length or length < 1 or length > 255 then
