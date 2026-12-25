@@ -203,6 +203,7 @@ local function enqueue(c, name, caller, opts, report, group_set)
     if not recovering then
         c.marked = session
     end
+    return true
 end
 
 local perf_keys =
@@ -560,9 +561,12 @@ function methods.group(c, kind, id, props)
         return
     end
     local groups = c.state.groups
+    local old = groups[kind]
     if id == nil or id == json.null then
-        groups[kind] = nil
-        storage.save(c)
+        if old then
+            groups[kind] = nil
+            storage.save(c)
+        end
         return
     end
     local length = type(id) == "string" and json.length(id)
@@ -570,7 +574,7 @@ function methods.group(c, kind, id, props)
         c.warn("invalid group id")
         return
     end
-    if not groups[kind] then
+    if not old then
         local count = 0
         for _ in pairs(groups) do
             count = count + 1
@@ -594,10 +598,11 @@ function methods.group(c, kind, id, props)
         end
     end
     groups[kind] = id
-    storage.save(c)
-    if fields then
-        enqueue(c, "$group_set", fields, nil, nil, true)
+    if fields and not enqueue(c, "$group_set", fields, nil, nil, true) then
+        groups[kind] = old
+        return
     end
+    storage.save(c)
 end
 local function user_update(c, name, props)
     if c.out then

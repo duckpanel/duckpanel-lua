@@ -144,19 +144,36 @@ describe("delivery", function()
             assert.matches("corrupt", warnings[#warnings])
         end
     end)
-    local function full_properties()
+    local function properties(count)
         local props = {}
-        for i = 1, 255 do
+        for i = 1, count do
             props[tostring(i)] = i
         end
         return props
     end
+    it("keeps groups and storage unchanged when the merged group update is refused", function()
+        local c = new()
+        c:register(properties(252))
+        local saved, before = files[state], writes
+        c:group("company", "acme", { plan = "pro" })
+        assert.matches("more than 255 properties", warnings[#warnings])
+        assert.same({}, c.state.groups)
+        assert.equals(saved, files[state])
+        assert.equals(before, writes)
+        assert.equals(0, #c.state.queue)
+    end)
+    it("skips storage when forgetting an unknown group", function()
+        local c = new()
+        local before = writes
+        c:group("company", nil)
+        assert.equals(before, writes)
+    end)
     it("counts automatic properties before marking the first track", function()
         local c = new()
         c:group("company", "acme")
         c:screen("Play")
         local before = #warnings
-        c:track("too many", full_properties())
+        c:track("too many", properties(255))
         assert.equals(before + 1, #warnings)
         assert.matches("255", warnings[#warnings])
         assert.equals(0, #c.state.queue)
@@ -166,7 +183,7 @@ describe("delivery", function()
     it("drops super properties when the merged error exceeds 255 properties", function()
         local c = new()
         c:group("company", "acme")
-        c:register(full_properties())
+        c:register(properties(255))
         c:capture_error("oops")
         local event = c.state.queue[1]
         assert.equals("$error", event.event)
@@ -674,7 +691,7 @@ os.execute("kill -9 "..os.getenv("victim"))
         assert.equals("en-US", p["$locale"])
         assert.equals(2, p.level)
         assert.is_nil(p["$app_version"])
-        c:track("bad", full_properties())
+        c:track("bad", properties(255))
         assert.equals(1, c.count)
         assert.equals(1, #c.trail)
         o.app_version = "7"
