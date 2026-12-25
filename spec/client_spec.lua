@@ -49,6 +49,26 @@ describe("delivery", function()
             },
         }
     end)
+    it("marks a queued error and leaves the following track unmarked", function()
+        local c = new()
+        c:capture_error("oops")
+        c:track("next")
+        local q = c.state.queue
+        assert.equals("$error", q[1].event)
+        assert.is_true(q[1].props["$session_start"])
+        assert.equals("next", q[2].event)
+        assert.is_nil(q[2].props["$session_start"])
+    end)
+    it("marks the first track on each launch with shared storage", function()
+        new():track("first")
+        local c = new()
+        c:track("second")
+        local q = c.state.queue
+        assert.equals("first", q[1].event)
+        assert.is_true(q[1].props["$session_start"])
+        assert.equals("second", q[2].event)
+        assert.is_true(q[2].props["$session_start"])
+    end)
     it("marks only the first queued event after refusals", function()
         o.before_send = function()
             return nil
