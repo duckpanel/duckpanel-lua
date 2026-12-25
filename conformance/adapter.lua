@@ -3,7 +3,7 @@ local sdk = require("duckpanel")
 local hello = [[
 {"hello":{"sdk":"%s","version":"%s","contract":"1.3",
 "capabilities":["storage","exceptions","instances","await_flush","sync_storage",
-"network","app_start","screen_load","hangs","frames","native_frames"],
+"network","app_start","screen_load","hangs","frames","native_frames","previous_run"],
 "skips":{
 "C-PLAT-1":"Plain Lua has no device metadata API.",
 "C-PLAT-5":"Plain Lua has no project version unless supplied by the host.",
@@ -164,7 +164,7 @@ local function execute(c)
         }
         o.transport = { send = send }
         client = sdk.init(c.key, o)
-        if client then
+        if client and client.error_options then
             crash.report_previous(client, api)
         end
     elseif cmd == "crash" then

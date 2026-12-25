@@ -113,8 +113,9 @@ function M.native(api, handle)
     end
 end
 
--- Defold keeps 32 user fields of at most 255 bytes; the SDK uses the last four.
+-- Defold keeps 32 user fields of at most 255 bytes; the SDK uses the last six.
 -- A value that does not fit is saved as "" and left out of the report.
+local ALIVE, ENVIRONMENT = 26, 27
 local RELEASE, VERSION, SESSION, SCREEN = 28, 29, 30, 31
 local function remember(api, index, value)
     if type(api) == "table" then
@@ -132,6 +133,15 @@ function M.remember_screen(api, name)
 end
 
 function M.remember_run(api, client)
+    local last = client.now()
+    remember(api, ALIVE, string.format("%.0f", last))
+    remember(api, ENVIRONMENT, client.error_options and client.error_options.environment or "production")
+    client.on_alive = function(now)
+        if now - last >= 500 then
+            remember(api, ALIVE, string.format("%.0f", now))
+            last = now
+        end
+    end
     remember(api, RELEASE, client.error_options and client.error_options.release)
     remember(api, VERSION, client.auto and client.auto["$app_version"])
     remember(api, SESSION, client.session)
@@ -154,6 +164,9 @@ local function report_crash(client, api, handle)
     local signal = call(api.get_signum, handle)
     local stack = call(api.get_backtrace, handle)
     local extra = call(api.get_extra_data, handle)
+    local alive = saved(api, handle, ALIVE)
+    local time = alive and alive:match("^%d+$") and tonumber(alive)
+    local environment = saved(api, handle, ENVIRONMENT)
     local screen = saved(api, handle, SCREEN)
     local release = saved(api, handle, RELEASE)
     local frames, modules, skipped = native(stack, call(api.get_modules, handle), extra)
@@ -169,6 +182,7 @@ local function report_crash(client, api, handle)
     local previous = options.before_send
     options.before_send = function(report)
         report["$mechanism"] = "signal"
+        report["$environment"] = environment
         report["$fatal"] = true
         report["$error_type"] = "NativeCrash"
         report["$screen_name"], report["$release"], report["$trail"] = screen, release, json.array()
@@ -186,7 +200,11 @@ local function report_crash(client, api, handle)
         return report
     end
     local message = signal and ("Signal " .. tostring(signal)) or "Native crash"
-    client.recovering = { app_version = saved(api, handle, VERSION), session_id = saved(api, handle, SESSION) }
+    client.recovering = {
+        time = time and time > 0 and time < math.huge and time or nil,
+        app_version = saved(api, handle, VERSION),
+        session_id = saved(api, handle, SESSION),
+    }
     local ok, err = pcall(client.capture_error, client, message, context, M.app_trace(extra))
     options.before_send, client.recovering = previous, nil
     if not ok then

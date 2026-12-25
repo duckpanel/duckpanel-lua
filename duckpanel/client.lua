@@ -172,11 +172,12 @@ local function enqueue(c, name, caller, opts, report)
             return
         end
     end
-    local days = ttl.for_event(c.ttl, name, opts and opts.ttl, now, c.warn)
+    local event_time = report and c.recovering and c.recovering.time or now
+    local days = ttl.for_event(c.ttl, name, opts and opts.ttl, event_time, c.warn)
     if c.out then
         return
     end
-    local event = wire.event(name, now, c.state.distinct_id, json.decode(json.encode(props)), days)
+    local event = wire.event(name, event_time, c.state.distinct_id, json.decode(json.encode(props)), days)
     local crumb = { t = now, kind = "event", message = name, data = caller }
     local encoded = json.encode(crumb)
     if #encoded > 2048 then
@@ -496,6 +497,9 @@ function methods.update(c)
         end_window(c)
     end
     local now = c.now()
+    if c.on_alive then
+        pcall(c.on_alive, now)
+    end
     if c.flight and now >= c.flight.deadline then
         finish(c, c.flight, nil)
     end

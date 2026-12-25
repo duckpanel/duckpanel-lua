@@ -80,7 +80,43 @@ play.script:42: update]]
         assert.equal("old-session", p["$session_id"])
         assert.same({}, p["$trail"])
         assert.equal(session, client.session)
-        assert.same({ [28] = "r2", [29] = "2.0.0", [30] = session }, saved)
+        assert.same({ [26] = "0", [27] = "production", [28] = "r2", [29] = "2.0.0", [30] = session }, saved)
+    end)
+    it("uses the crashed run's time for the report and its monthly TTL", function()
+        saved = { [26] = "1000", [27] = "staging" }
+        now = 31 * 86400000 -- February 1
+        new_client({ environment = "production", ttl = { months = 1 } })
+        local p = report()
+        local q = client.state.queue
+        assert.equal(1000, q[#q].time)
+        assert.equal(31, q[#q].ttl_days)
+        assert.equal("staging", p["$environment"])
+    end)
+    it("uses the current time and omits missing environment on older records", function()
+        now = 5000
+        for _, value in ipairs({ "", "abc", "0", "-1", "1.5" }) do
+            saved = { [26] = value, [27] = "", [28] = "r1", [29] = "1", [30] = "old" }
+            field = "Play"
+            new_client()
+            local p = report()
+            local q = client.state.queue
+            assert.equal(now, q[#q].time)
+            assert.is_nil(p["$environment"])
+            assert.equal("r1", p["$release"])
+        end
+    end)
+    it("refreshes the saved time at most once every 500 ms", function()
+        now = 1000
+        new_client({ environment = "staging" })
+        record.remember_run(api, client)
+        assert.equal("1000", saved[26])
+        assert.equal("staging", saved[27])
+        now = 1200
+        client:update()
+        assert.equal("1000", saved[26])
+        now = 1600
+        client:update()
+        assert.equal("1600", saved[26])
     end)
     it("leaves out what the previous run did not save", function()
         saved = { [28] = "", [29] = "" }
@@ -114,7 +150,10 @@ play.script:42: update]]
     it("saves only values that fit a field and follows the session", function()
         new_client({ release = string.rep("r", 256), app_version = string.rep("v", 255) })
         record.report_previous(client, api)
-        assert.same({ [28] = "", [29] = string.rep("v", 255), [30] = client.session }, saved)
+        assert.same(
+            { [26] = "0", [27] = "production", [28] = "", [29] = string.rep("v", 255), [30] = client.session },
+            saved
+        )
         local first = client.session
         now = 1800001
         client:track("later")
